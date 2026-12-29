@@ -109,6 +109,14 @@ class ScanTests(unittest.TestCase):
         self.assertIn("data.bin (binary): gateway client key", out)
         self.assertIn("tool/__pycache__/m.cpython-312.pyc: build artifact", out)
 
+    def test_deleting_a_binary_is_not_an_error(self):
+        (self.repo.path / "old.bin").write_bytes(b"\x00\x01")
+        self.repo.commit({}, "add binary")
+        self.repo.git("rm", "-q", "old.bin")
+        self.repo.git("commit", "-q", "-m", "drop binary")
+        code, out = self.scan()
+        self.assertEqual(code, 0, out)
+
     def test_merges_are_scanned_against_their_first_parent(self):
         self.repo.git("checkout", "-q", "-b", "side")
         self.repo.commit({"side.txt": f"{FAKE_GATEWAY_KEY}\n"}, "side")

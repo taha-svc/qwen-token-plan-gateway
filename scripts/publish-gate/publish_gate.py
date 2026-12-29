@@ -130,9 +130,10 @@ def header_path(field: str) -> str:
 
 
 def changed_files(commit: str, diff: list[str]) -> list[tuple[str, bool]]:
-    """(path, is binary) for each file added or changed, from NUL-separated numstat, so odd
-    file names need no unquoting. Binary files show "-" counts."""
-    fields = git(*diff, "--numstat", "-z", commit).split("\0")
+    """(path, is binary) for each file added, changed or renamed (deletions excluded by the diff
+    filter), from NUL-separated numstat, so odd file names need no unquoting. Binary files show
+    "-" counts."""
+    fields = git(*diff, "--numstat", "-z", "--diff-filter=d", commit).split("\0")
     files, i = [], 0
     while i < len(fields) and fields[i]:
         added, _deleted, path = fields[i].split("\t", 2)
@@ -141,8 +142,7 @@ def changed_files(commit: str, diff: list[str]) -> list[tuple[str, bool]]:
         else:
             i += 1
         files.append((path, added == "-"))
-    return [(p, b) for p, b in files if subprocess.run(
-        ["git", "cat-file", "-e", f"{commit}:{p}"], capture_output=True).returncode == 0]
+    return files
 
 
 # ---- scan -----------------------------------------------------------------------------------
