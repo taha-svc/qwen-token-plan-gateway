@@ -65,4 +65,5 @@ names the offending `param` where there is one.
   `style` attributes (the CSP blocks them; set `el.style.x` from JS instead). Every state-changing
   admin route sits behind `require_session` (cookie + CSRF); add an e2e test in `tests/admin_e2e.rs`.
 - Keep `docs/architecture.md` current when the shape of the system changes. Diagrams in
-  markdown are Mermaid.
+  markdown are Mermaid; check them with `scripts/check-diagrams.py`, which renders each one as
+  GitHub does (labels starting with `/` need quotes, and `;` ends a sequence message).

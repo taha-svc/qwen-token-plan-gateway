@@ -32,10 +32,10 @@ its configured source).
 
 ```mermaid
 flowchart LR
-  A[Admin browser] -->|session cookie + CSRF| UI[/ static UI, embedded in the binary/]
-  A -->|JSON| API[/admin/api/*]
+  A[Admin browser] -->|session cookie + CSRF| UI["static UI, embedded in the binary"]
+  A -->|JSON| API["/admin/api/*"]
   API --> DB[(SQLite: keys, settings, usage, videos)]
-  C[API clients] -->|Bearer key| V1[/v1/*]
+  C[API clients] -->|Bearer key| V1["/v1/*"]
   V1 -->|digest lookup| KS[KeySet: configured + DB keys]
   DB --> KS
 ```

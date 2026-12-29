@@ -16,7 +16,7 @@ flowchart LR
   G -->|/v1/images/*| IMG[aigc/multimodal-generation]
   G -->|/v1/videos*| VID[aigc/video-generation + tasks]
   G -->|/v1/decisions| DEC[compatible-mode/v1/systemone]
-  G <-->|/v1/realtime WebSocket| RT[api-ws/v1/realtime]
+  G -->|/v1/realtime, WebSocket| RT[api-ws/v1/realtime]
   G --- DB[(SQLite: video ledger, usage)]
   G --- M[(media cache: videos, thumbnails)]
   G -->|signed result links| OSS[Alibaba OSS]
@@ -44,11 +44,13 @@ flowchart LR
 ```mermaid
 flowchart LR
   B[Browser] -->|/admin, static| UI[ui/index.html, app.js, app.css]
-  B -->|cookie + x-csrf-token| API[/admin/api/*]
+  B -->|cookie + x-csrf-token| API["/admin/api/*"]
   API --> DB[(SQLite: admin_account, admin_sessions, admin_setup_tokens, api_keys)]
-  API -->|create / revoke| KS[KeySet.managed]
-  C[API clients] -->|Bearer| V1[/v1/*] --> KS
-  E[config / env / file / command / Vault keys] --> KX[KeySet.external] --> V1
+  API -->|create / revoke| KM[KeySet.managed]
+  E[config / env / file / command / Vault keys] -->|refreshed| KX[KeySet.external]
+  C[API clients] -->|Bearer| V1["/v1/*"]
+  KM -->|checked by| V1
+  KX -->|checked by| V1
 ```
 
 - **Account source.** `TPG_ADMIN_PASSWORD[_HASH]` wins and disables setup; otherwise the account
@@ -91,7 +93,7 @@ sequenceDiagram
   participant U as Token Plan
   participant O as OSS
   C->>G: POST /v1/audio/speech {model: tts-1, voice: alloy, response_format}
-  G->>G: auth, alias tts-1 → qwen-audio-3.0-tts-plus, voice alloy → longanlingxin
+  Note over G: auth, alias tts-1 → qwen-audio-3.0-tts-plus, voice alloy → longanlingxin
   alt mp3 or pcm
     G->>U: SpeechSynthesizer + X-DashScope-SSE: enable
     U-->>G: SSE chunks (base64 audio)
@@ -116,7 +118,7 @@ sequenceDiagram
   participant G as Gateway
   participant U as Token Plan realtime
   C->>G: GET /v1/realtime?model=gpt-realtime (Bearer, or subprotocol key / ek_ secret)
-  G->>G: key or one-use secret, model alias, per-key session limit, daily minutes left
+  Note over G: key or one-use secret, model alias, per-key session limit, daily minutes left
   G->>U: WS api-ws/v1/realtime?model=qwen-audio-3.0-realtime-plus (plan key)
   U-->>G: session.created
   G-->>C: 101 Switching Protocols, then session.created in the client's dialect
@@ -129,7 +131,7 @@ sequenceDiagram
   U-->>G: response.audio.delta (24 kHz)
   G-->>C: response.output_audio.delta (as is, or G.711)
   U-->>G: response.done {usage}
-  G-->>C: response.done; tokens and session seconds recorded
+  G-->>C: response.done (tokens and session seconds recorded)
 ```
 
 - **Fail before the upgrade.** The handler connects upstream and reads `session.created`
