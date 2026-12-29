@@ -97,8 +97,11 @@ jobs:
           printf '%s' "$KNOWN_HOSTS" > "$dir/known_hosts"
           echo "GIT_SSH_COMMAND=ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes" >> "$GITHUB_ENV"
       - name: What the mirror already has
+        # A failed lookup must fail the job, not read as an empty mirror (a first publish).
         run: |
-          base=$(git ls-remote "$PUBLISH_REMOTE" refs/heads/main | cut -f1)
+          set -euo pipefail
+          refs=$(git ls-remote --exit-code "$PUBLISH_REMOTE" refs/heads/main) || [ $? -eq 2 ]
+          base=$(printf '%s' "${refs:-}" | cut -f1)
           echo "BASE=$base" >> "$GITHUB_ENV"
           echo "mirror main: ${base:-none}; publishing ${{ github.sha }}"
       - name: Secret and privacy scan

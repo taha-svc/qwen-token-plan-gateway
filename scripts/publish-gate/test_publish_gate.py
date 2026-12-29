@@ -63,7 +63,7 @@ class ScanTests(unittest.TestCase):
     def tearDown(self):
         self.repo.dir.cleanup()
 
-    def scan(self, private: str = "") -> tuple[int, str]:
+    def scan(self, private: str = "# none") -> tuple[int, str]:
         return run(["scan", self.repo.base, "HEAD"], self.repo.path, {"PUBLISH_PRIVATE_PATTERNS": private})
 
     def test_clean_commits_pass(self):
@@ -121,12 +121,22 @@ class ScanTests(unittest.TestCase):
 
     def test_diverged_history_and_bad_patterns_cannot_check(self):
         self.repo.commit({"a.txt": "a\n"}, "a")
-        code, out = run(["scan", "HEAD", self.repo.base], self.repo.path)
+        code, out = run(["scan", "HEAD", self.repo.base], self.repo.path, {"PUBLISH_PRIVATE_PATTERNS": "# none"})
         self.assertEqual(code, 2, out)
         self.assertIn("not an ancestor", out)
         code, out = self.scan("(unclosed")
         self.assertEqual(code, 2)
         self.assertIn("line 1 is not a valid regex", out)
+        code, out = self.scan("")
+        self.assertEqual(code, 2, "an unset pattern list fails instead of skipping the check")
+        self.assertIn("PUBLISH_PRIVATE_PATTERNS is empty", out)
+
+    def test_content_that_looks_like_diff_headers_is_still_scanned(self):
+        self.repo.commit({"notes.diff": f"++ b/{FAKE_GATEWAY_KEY}\nBinary files a/x and b/y differ\nok\n", "odd name ?.txt": "box.home.lan\n"}, "tricky")
+        code, out = self.scan("home\\.lan")
+        self.assertEqual(code, 1, out)
+        self.assertIn("notes.diff:1: gateway client key", out)
+        self.assertIn("odd name ?.txt:1: private pattern #1", out)
 
 
 class FakeReviewer(http.server.BaseHTTPRequestHandler):
@@ -163,7 +173,9 @@ class ReviewTests(unittest.TestCase):
         self.repo = Repo()
         self.repo.commit({"src/a.rs": "fn a() {}\n", "src/admin/ui/vendor/big.js": "x" * 100, "Cargo.lock": "lock\n"}, "add a")
         FakeReviewer.reply, FakeReviewer.status, FakeReviewer.seen = {"findings": []}, 200, []
+        real_sleep = gate.time.sleep
         gate.time.sleep = lambda _s: None
+        self.addCleanup(setattr, gate.time, "sleep", real_sleep)
 
     def tearDown(self):
         self.repo.dir.cleanup()
@@ -181,6 +193,17 @@ class ReviewTests(unittest.TestCase):
         self.assertIn("add a", diff, "commit messages are reviewed too")
         self.assertNotIn("vendor/big.js", diff)
         self.assertNotIn("Cargo.lock", diff)
+
+    def test_unknown_severity_counts_as_high(self):
+        FakeReviewer.reply = {"findings": [{"severity": "critical", "file": "a", "title": "t", "detail": "d"}, {"file": "b", "title": "no severity"}]}
+        code, out = self.review()
+        self.assertEqual(code, 1)
+        self.assertIn("2 high", out)
+
+    def test_commit_identities_reach_the_reviewer(self):
+        self.repo.commit({"b.txt": "b\n"}, "who", email="dev@personal.example")
+        self.review()
+        self.assertIn("dev@personal.example", FakeReviewer.seen[-1]["body"]["messages"][1]["content"])
 
     def test_high_blocks_lower_only_report(self):
         FakeReviewer.reply = {"findings": [{"severity": "low", "file": "src/a.rs", "line": 1, "title": "naming", "detail": "d"}]}

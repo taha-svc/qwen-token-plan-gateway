@@ -13,7 +13,8 @@ scan
   PUBLISH_PRIVATE_PATTERNS: one per line, case-insensitive, `#` comments. Keep that list in a
   CI secret, not in the repository: it names exactly what must not be published. A line marked
   `publish-gate: allow` is exempt from the built-in secret rules (never from private patterns).
-  Findings never print the matched text.
+  Findings never print the matched text. An empty list is an error (it would silently skip half
+  the check); with nothing private to protect, set it to a comment such as `# none`.
 
 review
   Sends the combined diff (vendored files, the lockfile and binaries left out) to an
@@ -64,7 +65,7 @@ class GateError(Exception):
 # ---- git ------------------------------------------------------------------------------------
 
 def git(*args: str) -> str:
-    result = subprocess.run(["git", *args], capture_output=True, text=True)
+    result = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
     if result.returncode != 0:
         raise GateError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout
@@ -91,28 +92,57 @@ class Text:
 def commit_texts(commit: str) -> list[Text]:
     header = git("show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit)
     texts = [Text(commit, "commit header", header)]
-    path = "?"
-    line = 0
     # -M finds renames, so a moved file isn't rescanned as added; a merge is compared with its
-    # first parent, so it can't carry content in unseen. Binaries appear only as their path.
-    show = ["show", "--format=", "--unified=0", "--no-color", "--no-ext-diff", "-M", "--diff-merges=first-parent"]
-    for raw in git(*show, commit).splitlines():
-        if raw.startswith("+++ "):
-            path = raw[6:] if raw.startswith("+++ b/") else raw[4:]
-            texts.append(Text(commit, path, path))
-        elif raw.startswith("Binary files") and " and b/" in raw:
-            # Binaries are scanned as raw bytes: compiled files and archives hold plain strings.
-            binary = raw.split(" and b/", 1)[1].removesuffix(" differ")
-            texts.append(Text(commit, binary, binary))
-            blob = subprocess.run(["git", "cat-file", "blob", f"{commit}:{binary}"], capture_output=True).stdout
-            texts.append(Text(commit, f"{binary} (binary)", blob.decode("latin-1")))
+    # first parent, so it can't carry content in unseen.
+    diff = ["-c", "core.quotePath=false", "show", "--format=", "--no-color", "--no-ext-diff", "-M", "--diff-merges=first-parent"]
+    for path, binary in changed_files(commit, diff):
+        texts.append(Text(commit, path, path))
+        if binary:
+            # Scanned as raw bytes: compiled files and archives hold plain strings.
+            blob = subprocess.run(["git", "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+            if blob.returncode != 0:
+                raise GateError(f"reading {path} at {commit[:12]}: {blob.stderr.decode(errors='replace').strip()}")
+            texts.append(Text(commit, f"{path} (binary)", blob.stdout.decode("latin-1")))
+    path, line, in_hunk = "?", 0, False
+    for raw in git(*diff, "--unified=0", commit).splitlines():
+        # Headers come only between "diff --git" and the first hunk, so added content that
+        # happens to look like a header ("+++ x") is still content.
+        if raw.startswith("diff --git "):
+            in_hunk = False
+        elif not in_hunk and raw.startswith("+++ "):
+            path = header_path(raw[4:])
         elif raw.startswith("@@"):
+            in_hunk = True
             m = re.search(r"\+(\d+)", raw)
             line = int(m.group(1)) if m else 0
-        elif raw.startswith("+"):
+        elif in_hunk and raw.startswith("+"):
             texts.append(Text(commit, f"{path}:{line}", raw[1:]))
             line += 1
     return texts
+
+
+def header_path(field: str) -> str:
+    """A "+++ " header's path: git adds a tab after names with spaces and quotes unusual ones."""
+    field = field.rstrip("\t")
+    if len(field) > 1 and field[0] == field[-1] == '"':
+        field = field[1:-1]
+    return field[2:] if field.startswith("b/") else field
+
+
+def changed_files(commit: str, diff: list[str]) -> list[tuple[str, bool]]:
+    """(path, is binary) for each file added or changed, from NUL-separated numstat, so odd
+    file names need no unquoting. Binary files show "-" counts."""
+    fields = git(*diff, "--numstat", "-z", commit).split("\0")
+    files, i = [], 0
+    while i < len(fields) and fields[i]:
+        added, _deleted, path = fields[i].split("\t", 2)
+        if path == "":  # a rename: old and new paths follow as their own fields
+            path, i = fields[i + 2], i + 3
+        else:
+            i += 1
+        files.append((path, added == "-"))
+    return [(p, b) for p, b in files if subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}:{p}"], capture_output=True).returncode == 0]
 
 
 # ---- scan -----------------------------------------------------------------------------------
@@ -149,9 +179,10 @@ def redact(value: str) -> str:
 
 
 def cmd_scan(base: str, head: str) -> int:
-    private = private_rules(os.environ.get("PUBLISH_PRIVATE_PATTERNS", ""))
-    if not private:
-        print("warning: PUBLISH_PRIVATE_PATTERNS is empty; only built-in secret formats are checked")
+    spec = os.environ.get("PUBLISH_PRIVATE_PATTERNS", "")
+    if not spec.strip():
+        raise GateError("PUBLISH_PRIVATE_PATTERNS is empty or unset; set it (to '# none' if nothing is private)")
+    private = private_rules(spec)
     commits = new_commits(base, head)
     findings = [f for c in commits for f in scan_texts(commit_texts(c), private)]
     print(f"scanned {len(commits)} commit(s) against {len(SECRET_RULES)} secret formats and {len(private)} private pattern(s)")
@@ -216,9 +247,10 @@ def normalise(findings) -> list[dict]:
     for f in findings:
         if not isinstance(f, dict):
             continue
-        severity = str(f.get("severity", "medium")).lower()
+        severity = str(f.get("severity", "")).lower()
+        # Fail closed: "critical", a typo or a missing severity counts as high.
         out.append({
-            "severity": severity if severity in SEVERITIES else "medium",
+            "severity": severity if severity in SEVERITIES else "high",
             "file": str(f.get("file") or "?"),
             "line": f.get("line") if isinstance(f.get("line"), int) else None,
             "title": str(f.get("title") or "(untitled)"),
@@ -275,7 +307,7 @@ def cmd_review(base: str, head: str) -> int:
     # A first publish is reviewed as a diff from the empty tree.
     start = base or git("hash-object", "-t", "tree", "/dev/null").strip()
     diff = git("diff", "--no-color", "--no-ext-diff", "-M", start, head, "--", ".", *REVIEW_EXCLUDES)
-    messages = git("log", "--format=- %s%n%b", rng)
+    messages = git("log", "--format=- %s (author %an <%ae>, committer %cn <%ce>)%n%b", rng)
     chunks = review_chunks(diff) or [""]
     findings = []
     for n, chunk in enumerate(chunks, 1):
