@@ -5,3 +5,4 @@
 config.toml
 .agent-state.json
 .venv
+__pycache__/

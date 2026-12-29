@@ -22,6 +22,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: python3 -m unittest discover -s scripts/publish-gate
       - name: Without the Vault add-on
         run: cargo clippy --all-targets --locked --no-default-features -- -D warnings && cargo test --locked --no-default-features --lib
 

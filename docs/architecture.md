@@ -16,7 +16,7 @@ flowchart LR
   G -->|/v1/images/*| IMG[aigc/multimodal-generation]
   G -->|/v1/videos*| VID[aigc/video-generation + tasks]
   G -->|/v1/decisions| DEC[compatible-mode/v1/systemone]
-  G -->|/v1/realtime, WebSocket| RT[api-ws/v1/realtime]
+  G -->|"/v1/realtime (WebSocket, both ways)"| RT[api-ws/v1/realtime]
   G --- DB[(SQLite: video ledger, usage)]
   G --- M[(media cache: videos, thumbnails)]
   G -->|signed result links| OSS[Alibaba OSS]

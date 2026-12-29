@@ -39,10 +39,14 @@ def mermaid_bundle(version: str) -> Path:
     js = CACHE / version / "package" / "dist" / "mermaid.min.js"
     if not js.exists():
         (CACHE / version).mkdir(parents=True, exist_ok=True)
-        tgz = subprocess.run(
-            ["npm", "pack", "--silent", f"mermaid@{version}"],
-            cwd=CACHE / version, check=True, capture_output=True, text=True,
-        ).stdout.strip().splitlines()[-1]
+        try:
+            packed = subprocess.run(
+                ["npm", "pack", "--silent", f"mermaid@{version}"],
+                cwd=CACHE / version, check=True, capture_output=True, text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as e:
+            raise SystemExit(f"fetching mermaid {version} with npm failed: {getattr(e, 'stderr', '') or e}")
+        tgz = packed.stdout.strip().splitlines()[-1]
         with tarfile.open(CACHE / version / tgz) as t:
             t.extractall(CACHE / version, filter="data")
     return js
@@ -51,8 +55,9 @@ def mermaid_bundle(version: str) -> Path:
 def diagrams(paths):
     for path in paths:
         text = Path(path).read_text()
-        for m in re.finditer(r"^```mermaid\n(.*?)^```", text, re.S | re.M):
-            yield path, text[: m.start()].count("\n") + 1, m.group(1)
+        # Any fence (``` or ~~~, 3 or more), indented or not, closed by the same fence.
+        for m in re.finditer(r"^[ \t]*(`{3,}|~{3,})mermaid[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", text, re.S | re.M):
+            yield path, text[: m.start()].count("\n") + 1, m.group(2)
 
 
 def main() -> int:
@@ -61,9 +66,12 @@ def main() -> int:
     ap.add_argument("--out", help="write a PNG of each diagram here")
     args = ap.parse_args()
     files = args.files or subprocess.run(
-        ["git", "ls-files", "*.md"], cwd=ROOT, check=True, capture_output=True, text=True
-    ).stdout.split()
+        ["git", "ls-files", "-z", "*.md"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.split("\0")[:-1]
     found = list(diagrams(str(ROOT / f) if not os.path.isabs(f) else f for f in files))
+    if not found:
+        print("no mermaid diagrams found: nothing was checked")
+        return 1
     if args.out:
         os.makedirs(args.out, exist_ok=True)
     failures = 0
