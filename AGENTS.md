@@ -66,7 +66,8 @@ names the offending `param` where there is one.
   admin route sits behind `require_session` (cookie + CSRF); add an e2e test in `tests/admin_e2e.rs`.
 - **Publishing.** The public mirror is pushed only by the Forgejo `publish` job, after
   `scripts/publish-gate/publish_gate.py` scans the new commits for secrets and private strings
-  and an LLM review finds nothing high-severity. Don't push to the mirror by hand. Test fixtures
+  and a CodeRabbit CLI review finds nothing major or critical (a fallback model decides when
+  CodeRabbit can't give a verdict). Don't push to the mirror by hand. Test fixtures
   with secret-shaped strings need a `publish-gate: allow` marker on the line.
 - Keep `docs/architecture.md` current when the shape of the system changes. Diagrams in
   markdown are Mermaid; check them with `scripts/check-diagrams.py`, which renders each one as

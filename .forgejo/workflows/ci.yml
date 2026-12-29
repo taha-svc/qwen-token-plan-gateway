@@ -11,9 +11,14 @@ on:
 #
 # The publish job pushes main to a public mirror (vars.PUBLISH_REMOTE, an SSH URL) only after
 # scripts/publish-gate passes on the commits the mirror doesn't have yet: a secret and
-# private-string scan (secrets.PUBLISH_PRIVATE_PATTERNS), then an LLM review that blocks on high
-# severity (vars.REVIEW_BASE_URL, vars.REVIEW_MODEL, secrets.REVIEW_API_KEY). It pushes with
-# secrets.PUBLISH_DEPLOY_KEY, a write deploy key on the mirror. Nothing else may push there.
+# private-string scan (secrets.PUBLISH_PRIVATE_PATTERNS), then a CodeRabbit CLI review that blocks
+# on major or critical findings. The runner needs the CLI (vars.CODERABBIT_BIN, default
+# ~/.local/bin/coderabbit) and a directory holding only a CodeRabbit login (vars.CODERABBIT_HOME,
+# default ~/.local/share/coderabbit-publish; create it once with
+# `HOME=<dir> coderabbit auth login`). When CodeRabbit gives no verdict (e.g. its hourly limit),
+# an OpenAI-compatible model decides instead (vars.REVIEW_BASE_URL, vars.REVIEW_MODEL,
+# secrets.REVIEW_API_KEY); a CodeRabbit block is final. It pushes with secrets.PUBLISH_DEPLOY_KEY,
+# a write deploy key on the mirror. Nothing else may push there.
 env:
   CARGO_TERM_COLOR: never
 
@@ -86,7 +91,8 @@ jobs:
           git init -q .
           git -c http.extraHeader="Authorization: token ${{ github.token }}" \
             fetch -q "${{ github.server_url }}/${{ github.repository }}.git" "+refs/heads/main:refs/remotes/origin/main"
-          git checkout -q --detach "${{ github.sha }}"
+          # A named branch: CodeRabbit reviews commits on the current branch after a base commit.
+          git checkout -q -B publish "${{ github.sha }}"
       - name: Mirror credentials
         env:
           DEPLOY_KEY: ${{ secrets.PUBLISH_DEPLOY_KEY }}
@@ -108,12 +114,16 @@ jobs:
         env:
           PUBLISH_PRIVATE_PATTERNS: ${{ secrets.PUBLISH_PRIVATE_PATTERNS }}
         run: python3 scripts/publish-gate/publish_gate.py scan "$BASE" HEAD
-      - name: AI review
+      - name: Review (CodeRabbit, with a fallback model)
         env:
           REVIEW_BASE_URL: ${{ vars.REVIEW_BASE_URL }}
           REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
           REVIEW_API_KEY: ${{ secrets.REVIEW_API_KEY }}
-        run: python3 scripts/publish-gate/publish_gate.py review "$BASE" HEAD
+          CODERABBIT_BIN: ${{ vars.CODERABBIT_BIN || '~/.local/bin/coderabbit' }}
+          CODERABBIT_HOME: ${{ vars.CODERABBIT_HOME || '~/.local/share/coderabbit-publish' }}
+        run: |
+          export CODERABBIT_BIN="${CODERABBIT_BIN/#\~/$HOME}" CODERABBIT_HOME="${CODERABBIT_HOME/#\~/$HOME}"
+          python3 scripts/publish-gate/publish_gate.py review "$BASE" HEAD
       - name: Push to the mirror
         # Fast-forward only: a mirror that has moved ahead is a problem to look at, not overwrite.
         run: git push "$PUBLISH_REMOTE" HEAD:refs/heads/main

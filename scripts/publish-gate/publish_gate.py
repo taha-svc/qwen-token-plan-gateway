@@ -2,7 +2,7 @@
 """Checks the commits about to be published to a public mirror, so nothing private leaves.
 
     publish_gate.py scan   <base> <head>   # secrets and private strings in the new commits
-    publish_gate.py review <base> <head>   # an LLM reviews the diff; blocks on high severity
+    publish_gate.py review <base> <head>   # CodeRabbit CLI reviews them; blocks on major+
 
 <base> is the commit the public mirror already has (empty for a first publish); every commit in
 base..head is checked. Standard library only, so any CI runner with Python 3.10+ and git works.
@@ -17,10 +17,17 @@ scan
   the check); with nothing private to protect, set it to a comment such as `# none`.
 
 review
-  Sends the combined diff (vendored files, the lockfile and binaries left out) to an
-  OpenAI-compatible chat endpoint: REVIEW_BASE_URL (ending in /v1), REVIEW_API_KEY,
-  REVIEW_MODEL. Findings are high, medium or low; any high one blocks. It fails closed: if the
-  review can't be run, nothing is published.
+  Runs the CodeRabbit CLI (coderabbit, or CODERABBIT_BIN) on the new commits, with extra
+  instructions to treat private information as critical. Any finding of major severity or above
+  blocks. It fails closed: a review that is rate-limited, incomplete or reused from an earlier
+  run publishes nothing. CODERABBIT_HOME is a directory holding only a CodeRabbit login, used as
+  the CLI's home (sign in once with `HOME=<dir> coderabbit auth login`; CodeRabbit's free plan
+  allows CLI reviews this way, while API keys need a paid seat).
+
+  When CodeRabbit gives no verdict (rate limit, incomplete or reused review, missing login), an
+  OpenAI-compatible model decides instead, if REVIEW_BASE_URL (ending in /v1), REVIEW_API_KEY and
+  REVIEW_MODEL are set: any high-severity finding blocks, and it fails closed too. A CodeRabbit
+  block is final.
 
 Exit codes: 0 pass, 1 blocked, 2 couldn't check.
 """
@@ -29,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -51,11 +59,6 @@ ALLOW_MARKER = "publish-gate: allow"
 # Generated files that never belong in the repository; they also carry build-machine paths.
 ARTIFACT_PATH = re.compile(r"(^|/)(__pycache__|target|node_modules|\.venv)/|\.(pyc|pyo|o|so|dylib|class)$|(^|/)\.DS_Store$")
 
-# Left out of the AI review: generated or third-party, and large.
-REVIEW_EXCLUDES = [":!src/admin/ui/vendor", ":!Cargo.lock", ":!*.png", ":!*.jpg", ":!*.mp3", ":!*.mp4", ":!*.wav"]
-CHUNK_CHARS = 60_000
-FILE_CHARS = 40_000
-SEVERITIES = ("high", "medium", "low")
 
 
 class GateError(Exception):
@@ -193,6 +196,70 @@ def cmd_scan(base: str, head: str) -> int:
 
 # ---- review ---------------------------------------------------------------------------------
 
+# Extra instructions for CodeRabbit, so the review also looks for what must not be published.
+INSTRUCTIONS = """These commits are about to be published to a public open-source repository.
+In addition to bugs and security problems, report as critical anything that must not be public:
+a secret or credential; private or personally identifying information (personal names other
+than in LICENSE or authorship, emails, home directory paths, private hostnames, internal domains
+or IP addresses, internal service names). Placeholders such as example.com and 127.0.0.1, and
+test fixtures with fake keys, are fine. Never repeat a secret or private value: say where it is.
+"""
+# Findings at or above this CodeRabbit severity block (critical, major, minor, trivial, info).
+GATE = "major"
+REVIEW_TIMEOUT = 30 * 60
+
+
+def tokenlike(text: str) -> str:
+    """Belt and braces: hide anything shaped like a credential in what the reviewer wrote."""
+    return re.sub(r"[A-Za-z0-9_\-]{32,}", "[redacted]", text)
+
+
+def run_coderabbit(base: str, home: str) -> tuple[int, list[dict]]:
+    """Runs a fresh, gated CodeRabbit review of the commits after base, signed in through the
+    login in `home`, and returns its exit code and NDJSON events."""
+    with tempfile.TemporaryDirectory() as scratch:
+        instructions = os.path.join(scratch, "publish-instructions.md")
+        with open(instructions, "w") as f:
+            f.write(INSTRUCTIONS)
+        cmd = [
+            os.environ.get("CODERABBIT_BIN", "coderabbit"), "review", "--agent", "--fresh",
+            "--committed", "--base-commit", base, "--gate", GATE, "-c", instructions,
+        ]
+        # Nothing secret reaches CodeRabbit: not the mirror's SSH command (and so its deploy key),
+        # not the private patterns, not any other credential in the job's environment.
+        secretish = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PATTERNS|^GIT_SSH|^SSH_", re.I)
+        env = {k: v for k, v in os.environ.items() if not secretish.search(k)}
+        env = {**env, "HOME": home, "XDG_CONFIG_HOME": home, "XDG_CACHE_HOME": home,
+               "XDG_DATA_HOME": home, "CODERABBIT_CLI_DISABLE_AUTO_UPDATE": "1"}
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                                  env=env, timeout=REVIEW_TIMEOUT)
+        except FileNotFoundError as e:
+            raise GateError(f"CodeRabbit CLI not found ({cmd[0]}); install it or set CODERABBIT_BIN") from e
+        except subprocess.TimeoutExpired as e:
+            raise GateError(f"CodeRabbit review took longer than {REVIEW_TIMEOUT // 60} minutes") from e
+    events = []
+    for line in proc.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    # CodeRabbit prints tips on stderr; only the rest is worth reporting.
+    stderr = "\n".join(l for l in proc.stderr.splitlines() if l.strip() and not l.lstrip().startswith("Tip:"))
+    if proc.returncode != 0 and stderr:
+        events.append({"type": "error", "message": tokenlike(stderr[-500:])})
+    return proc.returncode, events
+
+
+# The fallback reviewer: an OpenAI-compatible chat endpoint, used when CodeRabbit can't give a
+# verdict. Vendored files, the lockfile and binaries are left out of what it reads.
+REVIEW_EXCLUDES = [":!src/admin/ui/vendor", ":!Cargo.lock", ":!*.png", ":!*.jpg", ":!*.mp3", ":!*.mp4", ":!*.wav"]
+CHUNK_CHARS = 60_000
+FILE_CHARS = 40_000
+SEVERITIES = ("high", "medium", "low")
+
 PROMPT = """You review commits before they are published to a public open-source repository.
 Report only real problems in the changes shown (lines starting with + are new):
 
@@ -290,36 +357,143 @@ def ask(base_url: str, key: str, model: str, chunk: str, messages: str) -> list[
     raise GateError(f"review request failed: {last}")
 
 
-def tokenlike(text: str) -> str:
-    """Belt and braces: hide anything shaped like a credential in what the reviewer wrote."""
-    return re.sub(r"[A-Za-z0-9_\-]{32,}", "[redacted]", text)
+def fallback_model() -> str | None:
+    """The fallback reviewer's model, if it is configured."""
+    env = [os.environ.get(k, "") for k in ("REVIEW_BASE_URL", "REVIEW_API_KEY", "REVIEW_MODEL")]
+    return env[2] if all(env) else None
 
 
-def cmd_review(base: str, head: str) -> int:
-    env = {k: os.environ.get(k, "") for k in ("REVIEW_BASE_URL", "REVIEW_API_KEY", "REVIEW_MODEL")}
-    missing = [k for k, v in env.items() if not v]
-    if missing:
-        raise GateError(f"set {', '.join(missing)}")
-    if not new_commits(base, head):
-        print("no new commits")
-        return 0
-    rng = commit_range(base, head)
-    # A first publish is reviewed as a diff from the empty tree.
+def llm_review(base: str, commit: str) -> str:
+    """Reviews base..commit (from the empty tree if base is empty) with the fallback model:
+    passed or blocked (any high finding), or GateError if it can't be run."""
     start = base or git("hash-object", "-t", "tree", "/dev/null").strip()
-    diff = git("diff", "--no-color", "--no-ext-diff", "-M", start, head, "--", ".", *REVIEW_EXCLUDES)
-    messages = git("log", "--format=- %s (author %an <%ae>, committer %cn <%ce>)%n%b", rng)
+    diff = git("diff", "--no-color", "--no-ext-diff", "-M", start, commit, "--", ".", *REVIEW_EXCLUDES)
+    messages = git("log", "--format=- %s (author %an <%ae>, committer %cn <%ce>)%n%b", commit_range(base, commit))
+    url, key, model = (os.environ[k] for k in ("REVIEW_BASE_URL", "REVIEW_API_KEY", "REVIEW_MODEL"))
     chunks = review_chunks(diff) or [""]
     findings = []
     for n, chunk in enumerate(chunks, 1):
-        print(f"reviewing part {n}/{len(chunks)} ({len(chunk)} chars) with {env['REVIEW_MODEL']}")
-        findings += ask(env["REVIEW_BASE_URL"], env["REVIEW_API_KEY"], env["REVIEW_MODEL"], chunk, messages)
+        print(f"reviewing part {n}/{len(chunks)} ({len(chunk)} chars) with {model}")
+        findings += ask(url, key, model, chunk, messages)
     findings.sort(key=lambda f: SEVERITIES.index(f["severity"]))
     for f in findings:
         where = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
         print(f"[{f['severity']}] {where}: {tokenlike(f['title'])}\n    {tokenlike(f['detail'])}")
     high = sum(f["severity"] == "high" for f in findings)
     print(f"{len(findings)} finding(s), {high} high")
-    return 1 if high else 0
+    return "blocked" if high else "passed"
+
+
+def on_temporary_branch(commit: str, run):
+    """Runs `run()` with `commit` checked out on a temporary branch (CodeRabbit reviews the
+    current branch), then puts the original checkout back, branch or detached commit alike."""
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    original = git("rev-parse", "HEAD").strip()
+    git("checkout", "-q", "-B", "publish-gate-review", commit)
+    try:
+        return run()
+    finally:
+        git("checkout", "-q", branch if branch != "HEAD" else original)
+        git("branch", "-q", "-D", "publish-gate-review")
+
+
+def first_publish_commits(head: str) -> tuple[str, str]:
+    """A first publish has no base, so everything is reviewed as one change: an empty root
+    commit, then a commit holding head's tree. (The scan checks every commit of the history.)"""
+    empty_tree = git("hash-object", "-t", "tree", "/dev/null").strip()
+    ident = ["-c", "user.name=publish-gate", "-c", "user.email=", "-c", "user.useConfigOnly=false"]
+    root = git(*ident, "commit-tree", empty_tree, "-m", "empty base for the first publish").strip()
+    tree = git(*ident, "commit-tree", f"{head}^{{tree}}", "-p", root, "-m", "everything being published").strip()
+    return root, tree
+
+
+def report(events: list[dict]) -> dict:
+    for e in events:
+        if e.get("type") == "finding":
+            where = e.get("fileName") or "?"
+            if e.get("startLine"):
+                where += f":{e['startLine']}"
+            title = e.get("title") or e.get("comment", "").split("\n")[0][:120]
+            print(f"[{e.get('severity', '?')}] {where}: {tokenlike(title)}")
+            detail = (e.get("comment") or e.get("codegenInstructions") or "").strip()
+            if detail:
+                print("    " + tokenlike(detail).replace("\n", "\n    ")[:1500])
+        elif e.get("type") == "error":
+            print(f"CodeRabbit error: {tokenlike(str(e.get('message') or e.get('errorType') or e))}")
+    return next((e for e in reversed(events) if e.get("type") == "complete"), {})
+
+
+def verdict(code: int, complete: dict) -> str:
+    """passed, blocked, or (via GateError) couldn't tell. Only a fresh, complete, passed review
+    passes; a blocking finding blocks even if the rest of the review was incomplete."""
+    gate = complete.get("gate") or {}
+    if code == 2 or gate.get("status") == "blocked" or gate.get("blockingFindings", 0) > 0:
+        return "blocked"
+    if complete.get("reused"):
+        raise GateError("CodeRabbit returned an earlier review instead of running a new one; rerun the job")
+    if code == 0 and (gate.get("status") == "passed" or complete.get("status") == "review_skipped"):
+        return "passed"
+    raise GateError(f"the CodeRabbit review didn't complete (exit {code}, status {complete.get('status', 'none')});"
+                    " see the errors above, then rerun the job")
+
+
+def coderabbit_review(base: str, commit: str, home: str) -> str:
+    if not home or not os.path.isdir(home):
+        raise GateError("set CODERABBIT_HOME to the directory holding the CodeRabbit login")
+    code, events = on_temporary_branch(commit, lambda: run_coderabbit(base, home))
+    complete = report(events)
+    gate = complete.get("gate") or {}
+    findings = sum(e.get("type") == "finding" for e in events)
+    print(f"{findings} finding(s); gate {gate.get('status', 'unknown')} at {GATE}+ ({gate.get('blockingFindings', 0)} blocking)")
+    # Why a review counts as incomplete (CodeRabbit reports it in these fields).
+    why = {k: complete[k] for k in ("status", "outcome", "message", "unreviewedFileCount", "reused") if k in complete}
+    why.update({f"gate.{k}": v for k, v in gate.items() if k not in ("threshold", "status", "blockingFindings")})
+    if why:
+        print("review status: " + tokenlike(json.dumps(why)))
+    return verdict(code, complete)
+
+
+def review_change(base: str, commit: str, home: str, llm_base: str) -> str:
+    """CodeRabbit decides; only when it can't give a verdict does the fallback model decide.
+    A CodeRabbit block is final: the fallback never overrides it."""
+    try:
+        return coderabbit_review(base, commit, home)
+    except GateError as e:
+        model = fallback_model()
+        if not model:
+            raise
+        print(f"CodeRabbit gave no verdict ({e}); falling back to {model}")
+        return llm_review(llm_base, commit)
+
+
+def cmd_review(base: str, head: str) -> int:
+    home = os.path.expanduser(os.environ.get("CODERABBIT_HOME", ""))
+    commits = new_commits(base, head)
+    if not commits:
+        print("no new commits")
+        return 0
+    if not base:
+        root, tree = first_publish_commits(head)
+        print(f"first publish: reviewing all of {head[:12]} as one change")
+        return 1 if review_change(root, tree, home, llm_base="") == "blocked" else 0
+    # Every commit is published, so each is reviewed against its first parent: a change added
+    # and removed again within one push is still seen. Passes are remembered by commit id (which
+    # covers content and history), so a rerun after a rate limit reviews only what is left.
+    # Kept next to the login; without a login directory nothing is remembered.
+    passed_file = os.path.join(home, "publish-gate-passed") if home and os.path.isdir(home) else None
+    passed = set(open(passed_file).read().split()) if passed_file and os.path.exists(passed_file) else set()
+    for n, commit in enumerate(commits, 1):
+        subject = git("show", "-s", "--format=%s", commit).strip()
+        if commit in passed:
+            print(f"commit {n}/{len(commits)} {commit[:12]} passed earlier: {subject}")
+            continue
+        print(f"commit {n}/{len(commits)} {commit[:12]}: {subject}")
+        if review_change(f"{commit}^", commit, home, llm_base=f"{commit}^") == "blocked":
+            return 1
+        if passed_file:
+            with open(passed_file, "a") as f:
+                f.write(commit + "\n")
+    return 0
 
 
 def main(argv: list[str]) -> int:
