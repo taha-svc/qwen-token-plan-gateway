@@ -1,0 +1,31 @@
+# Docker Compose deployment behind a TLS-terminating reverse proxy on the same host. Copy this
+# file into an instance directory outside the checkout (it holds state), add `.env` (and
+# `.env.secrets` if you use env-var secrets), then `docker compose up -d`. See deploy/README.md.
+services:
+  qwen-token-plan-gateway:
+    image: ${TPG_IMAGE:-token-plan-gateway}:${TPG_TAG:-latest}
+    container_name: qwen-token-plan-gateway
+    restart: unless-stopped
+    # Run as the host user that owns the data dir.
+    user: ${TPG_UID:?set TPG_UID in .env}:${TPG_GID:?set TPG_GID in .env}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    # Secrets as env vars (TPG_UPSTREAM_API_KEY, TPG_API_KEYS, TPG_ADMIN_PASSWORD…), kept in a
+    # separate file so they stay out of `docker compose config` output. For file, command or
+    # Vault secrets instead, see deploy/README.md.
+    env_file:
+      - path: .env.secrets
+        required: false
+    environment:
+      TZ: ${TZ:-UTC}
+      RUST_LOG: ${RUST_LOG:-info}
+      TPG_LISTEN: 0.0.0.0:8790
+      TPG_DATA_DIR: /data
+    volumes:
+      - ${TPG_DATA_DIR:-./data}:/data
+    ports:
+      # Loopback: the reverse proxy on this host is the only intended client.
+      - ${TPG_PUBLISH:-127.0.0.1:8790}:8790

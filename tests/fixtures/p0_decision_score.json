@@ -1,0 +1,42 @@
+{
+ "score_obj": {
+  "status": 400,
+  "body": {
+   "error": {
+    "message": "<400> InternalError.Algo.InvalidParameter: [QUESTION_INVALID] Invalid question at /questions/sev/criteria: invalid value.",
+    "id": "ef8cd5cb-3c00-9eb8-821f-154790b9bf43",
+    "type": "invalid_request_error",
+    "code": "invalid_parameter_error"
+   }
+  }
+ },
+ "score_arr": {
+  "status": 200,
+  "body": {
+   "model": "decision-model",
+   "request_id": "be831713-881a-9de6-b3b1-f4847f52b236",
+   "answers": {
+    "sev": {
+     "type": "score",
+     "score": 1.6635639667510986,
+     "confidence": 0.4953457824885845,
+     "legend": {
+      "0": "minor",
+      "1": "moderate",
+      "2": "severe"
+     },
+     "probabilities": {
+      "0": 0.03749554976820946,
+      "1": 0.2614450454711914,
+      "2": 0.7010594606399536
+     }
+    }
+   },
+   "usage": {
+    "input_tokens": 96,
+    "total_tokens": 96
+   },
+   "latency_ms": 86.4
+  }
+ }
+}

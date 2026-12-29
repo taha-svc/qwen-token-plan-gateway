@@ -1,0 +1,64 @@
+# qwen-token-plan-gateway configuration. Every key is optional; TPG_* environment variables
+# override the file (see README.md). Keep secrets out of this file: point to a file, a command or
+# Vault/OpenBao instead (each secret takes exactly one of the forms below).
+
+# listen = "127.0.0.1:8790"
+# data_dir = "data"                    # SQLite ledger + cached videos
+# ffmpeg = "ffmpeg"
+# result_hosts = ["aliyuncs.com"]      # host suffixes result links may be downloaded from
+# secret_refresh_secs = 300            # how often file, command and Vault secrets are re-read
+# video_poll_interval_secs = 10        # how often in-flight video tasks are polled
+# default_voice = "longanlingxin"      # used when a speech request names no voice
+
+[upstream]
+# base_url = "https://token-plan.maas.qwencloudapi.com"
+# timeout_secs = 600
+# The Token Plan key, one of:
+# api_key = "sk-sp-..."                          # TPG_UPSTREAM_API_KEY
+# api_key_file = "/run/secrets/token_plan_key"   # TPG_UPSTREAM_API_KEY_FILE (Docker/K8s secrets)
+# api_key_command = ["op", "read", "op://Infra/token-plan/key"]   # TPG_UPSTREAM_API_KEY_COMMAND
+# api_key_vault = "kv/data/token-plan#key"       # TPG_UPSTREAM_API_KEY_VAULT (needs [vault])
+
+[auth]
+# Client keys (at least 16 characters). They can also be created in the admin UI.
+# api_keys = []                        # TPG_API_KEYS, comma-separated
+# api_key_sha256 = []                  # TPG_API_KEY_SHA256, from `qwen-token-plan-gateway hash-key`
+# More keys from a refreshed source, comma- or newline-separated; one of:
+# api_keys_file = "/run/secrets/client_keys"     # TPG_API_KEYS_FILE
+# api_keys_command = ["pass", "show", "token-plan/client-keys"]   # TPG_API_KEYS_COMMAND
+# api_keys_vault = "kv/data/token-plan#client_keys"              # TPG_API_KEYS_VAULT
+
+# The Vault/OpenBao add-on (Cargo feature "vault", on by default), for *_vault secrets.
+# [vault]
+# address = "https://vault.example.com:8200"   # TPG_VAULT_ADDR; or "unix:///run/vault/agent.sock"
+# token_file = "/run/secrets/vault_token"      # TPG_VAULT_TOKEN_FILE / TPG_VAULT_TOKEN; omit for an agent
+# namespace = "team"                           # TPG_VAULT_NAMESPACE (Vault Enterprise)
+
+[admin]
+# The web UI at /admin. With no password here or in TPG_ADMIN_PASSWORD[_HASH], the first visit
+# creates the account using a setup token printed in the log (or `qwen-token-plan-gateway setup-token`).
+# username = "admin"
+# password_hash = "$argon2id$..."     # from `qwen-token-plan-gateway hash-password`; prefer the env var
+# secure_cookie = true                # false only for plain-http localhost
+# session_hours = 12
+
+[limits]
+# Per client key, per UTC day; 0 disables a cap.
+# videos_per_day = 20
+# images_per_day = 200
+# realtime_minutes_per_day = 120     # /v1/realtime session time
+# realtime_sessions_per_key = 2      # open at once
+# realtime_max_session_minutes = 30
+
+[model_aliases]
+# Added to (or overriding) the built-in OpenAI aliases.
+# "my-tts" = "qwen-audio-3.0-tts-plus"
+
+[voices]
+# OpenAI voice name -> Qwen voice id, added to the built-in map.
+# alloy = "longanhuan_v3.6"
+
+[realtime_voices]
+# OpenAI voice name -> /v1/realtime voice, added to the built-in map (female voices ->
+# longanqian, male -> longanlufeng). Token Plan's own realtime voice names pass through.
+# alloy = "sherry"

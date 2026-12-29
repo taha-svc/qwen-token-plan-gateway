@@ -1,0 +1,54 @@
+[package]
+name = "qwen-token-plan-gateway"
+version = "0.1.0"
+edition = "2024"
+description = "OpenAI-native gateway for QwenCloud Token Plan: speech, transcription, images, videos, decisions"
+license = "MIT"
+readme = "README.md"
+keywords = ["openai", "qwen", "gateway", "tts", "proxy"]
+categories = ["web-programming::http-server"]
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio", "multipart", "query", "ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "sync", "time", "process", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json", "stream"] }
+# The upstream side of /v1/realtime; the same version axum's "ws" feature uses.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+# The Vault add-on's unix-socket client (feature "vault").
+hyper = { version = "1", features = ["client", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+http-body-util = { version = "0.1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.8"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+async-stream = "0.3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+hex = "0.4"
+subtle = "2"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "v7"] }
+tempfile = "3"
+tower = { version = "0.5", default-features = false, features = ["util"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi", "json"] }
+
+[features]
+default = ["vault"]
+# Read secrets from HashiCorp Vault or OpenBao (KV v2), over HTTP(S) or an agent's unix socket.
+vault = ["dep:hyper", "dep:hyper-util", "dep:http-body-util"]
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

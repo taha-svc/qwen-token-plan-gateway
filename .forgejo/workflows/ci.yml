@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Runs on a self-hosted runner labelled "host" with Rust, ffmpeg and Docker installed.
+# The image job publishes to vars.IMAGE (e.g. registry.example.com/you/qwen-token-plan-gateway),
+# logging in to vars.REGISTRY as vars.REGISTRY_USER with secrets.REGISTRY_TOKEN.
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: host
+    steps:
+      - name: Check out
+        run: |
+          git init -q .
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" \
+            fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+      - name: Toolchain on PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Test without the Vault add-on
+        run: cargo test --locked --no-default-features --lib
+      - name: Release build
+        run: cargo build --release --locked
+
+  # Publishes the image after the checks pass on main.
+  image:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.IMAGE != ''
+    runs-on: host
+    env:
+      IMAGE: ${{ vars.IMAGE }}
+    steps:
+      - name: Check out
+        run: |
+          git init -q .
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" \
+            fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+      - name: Build
+        run: |
+          tag=$(printf '%s' "${{ github.sha }}" | cut -c1-7)
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          docker build --pull -t "$IMAGE:$tag" -t "$IMAGE:latest" .
+      - name: Push
+        run: |
+          printf '%s' "${{ secrets.REGISTRY_TOKEN }}" | docker login "${{ vars.REGISTRY }}" -u "${{ vars.REGISTRY_USER }}" --password-stdin
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
+          docker logout "${{ vars.REGISTRY }}"

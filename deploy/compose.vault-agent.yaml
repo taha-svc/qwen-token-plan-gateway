@@ -1,0 +1,13 @@
+# Optional override: read secrets from a Vault/OpenBao agent listening on a host unix socket.
+#   docker compose -f compose.yaml -f compose.vault-agent.yaml up -d
+# Set VAULT_SOCKET_DIR (the directory holding agent.sock) and the secret paths in .env, e.g.
+#   TPG_UPSTREAM_API_KEY_VAULT=kv/data/token-plan#key
+# The container user (TPG_UID) must be allowed to open the socket.
+services:
+  qwen-token-plan-gateway:
+    environment:
+      TPG_VAULT_ADDR: unix:///run/vault/agent.sock
+      TPG_UPSTREAM_API_KEY_VAULT: ${TPG_UPSTREAM_API_KEY_VAULT:-}
+      TPG_API_KEYS_VAULT: ${TPG_API_KEYS_VAULT:-}
+    volumes:
+      - ${VAULT_SOCKET_DIR:?set VAULT_SOCKET_DIR in .env}:/run/vault:ro

@@ -1,0 +1,6 @@
+target
+data
+tests
+docs
+.git
+.env*

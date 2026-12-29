@@ -1,0 +1,68 @@
+{
+ "tts_bad_model": {
+  "status": 404,
+  "body": {
+   "code": "InvalidParameter",
+   "message": "Model not exist.",
+   "request_id": "31436b7f-a601-96a9-aece-025bd746cecb"
+  }
+ },
+ "mmgen_bad_model": {
+  "status": 404,
+  "body": {
+   "code": "InvalidParameter",
+   "message": "Model not exist.",
+   "request_id": "c5750030-ccfc-9320-9f7b-82115d15a778"
+  }
+ },
+ "video_bad_model": {
+  "status": 404,
+  "body": {
+   "code": "InvalidParameter",
+   "message": "Model not exist.",
+   "request_id": "c103f927-701c-9a8b-a16d-d2bb569e1b0a"
+  }
+ },
+ "decision_bad_model": {
+  "status": 404,
+  "body": {
+   "error": {
+    "message": "Model not exist.",
+    "id": "40d7bcae-fd0f-93b9-954c-efd4e401128f",
+    "type": "invalid_request_error",
+    "code": "model_not_found"
+   }
+  }
+ },
+ "decision_422": {
+  "status": 400,
+  "body": {
+   "error": {
+    "message": "<400> InternalError.Algo.InvalidParameter: [QUESTION_INVALID] Invalid question at /questions/a: invalid value.",
+    "id": "04b5c51f-74ac-9118-9071-845ee27cde46",
+    "type": "invalid_request_error",
+    "code": "invalid_parameter_error"
+   }
+  }
+ },
+ "task_old_video": {
+  "status": 200,
+  "body": {
+   "request_id": "bcef799c-e00a-9dd5-a8f6-0f51d0da512b",
+   "output": {
+    "task_id": "4d345c9a-995c-4b1a-b8b9-2c39f7b0f849",
+    "task_status": "UNKNOWN"
+   }
+  }
+ },
+ "task_unknown": {
+  "status": 200,
+  "body": {
+   "request_id": "f84b82c7-325d-9de6-99b2-7abc9c4a86d5",
+   "output": {
+    "task_id": "00000000-0000-0000-0000-000000000000",
+    "task_status": "UNKNOWN"
+   }
+  }
+ }
+}

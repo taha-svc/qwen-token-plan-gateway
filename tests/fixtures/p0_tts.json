@@ -1,0 +1,23 @@
+{
+ "tts_mp3": {
+  "status": 200,
+  "body": {
+   "output": {
+    "audio": {
+     "data": "",
+     "id": "audio_a7eeecdc-016a-9bd8-bcb7-4ab422884b6a",
+     "expires_at": 1798323499,
+     "url": "https://example.oss.aliyuncs.com/redacted"
+    },
+    "finish_reason": "stop"
+   },
+   "usage": {
+    "input_tokens": 15,
+    "output_tokens": 54,
+    "total_tokens": 69,
+    "characters": 63
+   },
+   "request_id": "a7eeecdc-016a-9bd8-bcb7-4ab422884b6a"
+  }
+ }
+}

@@ -1,0 +1,7 @@
+/target
+/data
+.env
+.env.secrets
+config.toml
+.agent-state.json
+.venv

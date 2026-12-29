@@ -1,0 +1,81 @@
+{
+ "longanlingxin": {
+  "status": 200,
+  "body": {
+   "output": {
+    "audio": {
+     "data": "",
+     "id": "audio_13f342f7-e84a-9108-8a65-c3b221a458db",
+     "expires_at": 1798323482,
+     "url": "https://example.oss.aliyuncs.com/redacted"
+    },
+    "finish_reason": "stop"
+   },
+   "usage": {
+    "input_tokens": 2,
+    "output_tokens": 9,
+    "total_tokens": 11,
+    "characters": 3
+   },
+   "request_id": "13f342f7-e84a-9108-8a65-c3b221a458db"
+  }
+ },
+ "longanlufeng": {
+  "status": 200,
+  "body": {
+   "output": {
+    "audio": {
+     "data": "",
+     "id": "audio_780b20c1-c2b8-9d64-9726-d971acc676e2",
+     "expires_at": 1798323483,
+     "url": "https://example.oss.aliyuncs.com/redacted"
+    },
+    "finish_reason": "stop"
+   },
+   "usage": {
+    "input_tokens": 2,
+    "output_tokens": 7,
+    "total_tokens": 9,
+    "characters": 3
+   },
+   "request_id": "780b20c1-c2b8-9d64-9726-d971acc676e2"
+  }
+ },
+ "longanhuan_v3.6": {
+  "status": 200,
+  "body": {
+   "output": {
+    "audio": {
+     "data": "",
+     "id": "audio_34b3b67a-5f1e-991a-88fd-7f45d24b3d46",
+     "expires_at": 1798323484,
+     "url": "https://example.oss.aliyuncs.com/redacted"
+    },
+    "finish_reason": "stop"
+   },
+   "usage": {
+    "input_tokens": 2,
+    "output_tokens": 9,
+    "total_tokens": 11,
+    "characters": 3
+   },
+   "request_id": "34b3b67a-5f1e-991a-88fd-7f45d24b3d46"
+  }
+ },
+ "loongeva_v3.6": {
+  "status": 400,
+  "body": {
+   "request_id": "7322f20a-023a-916c-a94f-caa570753088",
+   "code": "InvalidParameter",
+   "message": "[cosyvoice:]Engine error [411]: TTS speak operation failed"
+  }
+ },
+ "loongjohn": {
+  "status": 400,
+  "body": {
+   "request_id": "c38a1755-c04b-943b-8b04-f8641d14b635",
+   "code": "InvalidParameter",
+   "message": "[cosyvoice:]Engine error [411]: TTS speak operation failed"
+  }
+ }
+}

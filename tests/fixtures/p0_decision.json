@@ -1,0 +1,81 @@
+{
+ "mixed": {
+  "status": 200,
+  "body": {
+   "model": "decision-model",
+   "request_id": "c0655218-239c-9c2c-b263-03ede546bc27",
+   "answers": {
+    "damaged": {
+     "type": "noul",
+     "noul": 0.9999454021453857
+    },
+    "refund": {
+     "type": "choice",
+     "choice": "true",
+     "confidence": 0.9991928339004517,
+     "probabilities": {
+      "true": 0.9995964169502258,
+      "false": 0.000403591402573511
+     }
+    },
+    "topic": {
+     "type": "choice",
+     "choice": "shipping",
+     "confidence": 0.652990996837616,
+     "probabilities": {
+      "billing": 0.22709046304225922,
+      "shipping": 0.7686606645584106,
+      "tech": 0.004248826764523983
+     }
+    }
+   },
+   "usage": {
+    "input_tokens": 320,
+    "total_tokens": 320
+   },
+   "latency_ms": 140.8
+  }
+ },
+ "image": {
+  "status": 200,
+  "body": {
+   "model": "decision-model",
+   "request_id": "ee0f43e3-18a1-9d35-81f5-18171ac459fe",
+   "answers": {
+    "animal": {
+     "type": "choice",
+     "choice": "dog",
+     "confidence": 0.9952742159366608,
+     "probabilities": {
+      "dog": 0.9968494772911072,
+      "cat": 0.0005990423960611224,
+      "other": 0.002551475539803505
+     }
+    }
+   },
+   "usage": {
+    "input_tokens": 2858,
+    "total_tokens": 2858
+   },
+   "latency_ms": 532.0
+  }
+ },
+ "q_images": {
+  "status": 200,
+  "body": {
+   "model": "decision-model",
+   "request_id": "991a3f38-f50e-9147-abab-cb03362bf16f",
+   "answers": {
+    "animal": {
+     "type": "noul",
+     "noul": 0.08484852313995361
+    }
+   },
+   "usage": {
+    "input_tokens": 80,
+    "total_tokens": 80
+   },
+   "latency_ms": 86.7
+  }
+ }
+}

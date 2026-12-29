@@ -1,0 +1,16 @@
+{
+  "name": "Qwen Token Plan Gateway",
+  "short_name": "Token Plan",
+  "description": "Admin for the OpenAI-compatible Token Plan gateway",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "background_color": "#f6f7f9",
+  "theme_color": "#4f5be6",
+  "icons": [
+    { "src": "/admin/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/admin/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/admin/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/admin/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
