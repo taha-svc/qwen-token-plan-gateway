@@ -106,26 +106,99 @@ Usage records session seconds and Token Plan's tokens per response.
 
 ## Quick start
 
-Requirements: a Token Plan subscription key (`sk-sp-…`), and ffmpeg on `PATH` (or the Docker
-image, which bundles it).
+You need a Token Plan subscription key (`sk-sp-…`) and Docker with Compose.
+
+Prebuilt images for `linux/amd64` and `linux/arm64` are published to GitHub Container Registry
+as `ghcr.io/taha-svc/qwen-token-plan-gateway`:
+
+| Tag | What it is |
+|---|---|
+| `latest` | the current `main` |
+| `sha-<commit>` | one exact build, for pinning |
+| `1.2.3`, `1.2`, `1` | releases, once versions are tagged |
+
+**1. Make a directory with a `compose.yaml`:**
+
+```sh
+mkdir qwen-token-plan-gateway && cd qwen-token-plan-gateway
+```
+
+```yaml
+services:
+  gateway:
+    image: ghcr.io/taha-svc/qwen-token-plan-gateway:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8790:8790"   # this machine only; see "Exposing it" below
+    volumes:
+      - data:/data              # SQLite ledger, usage, admin account, cached videos
+    # Hardening; the image runs as a non-root user and only writes to /data and /tmp.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
+```
+
+**2. Put your Token Plan key in `.env`** (readable only by you):
+
+```sh
+(umask 077; echo 'TPG_UPSTREAM_API_KEY=sk-sp-...' > .env)
+```
+
+**3. Start it and check it:**
+
+```sh
+docker compose up -d
+curl http://127.0.0.1:8790/health          # {"status":"ok"}
+```
+
+**4. Create the admin account.** Open http://127.0.0.1:8790/admin. It asks for a one-time
+setup token, printed in the log at startup:
+
+```sh
+docker compose logs gateway | grep setup_token
+docker compose exec gateway qwen-token-plan-gateway setup-token   # or a fresh one (1 hour)
+```
+
+**5. Create a client key** on the admin UI's **Keys** page. Then point any OpenAI client at
+`http://127.0.0.1:8790/v1`:
+
+```sh
+curl http://127.0.0.1:8790/v1/audio/speech -H "Authorization: Bearer $CLIENT_KEY" \
+  -H 'content-type: application/json' -o hello.mp3 \
+  -d '{"model": "tts-1", "voice": "alloy", "input": "Hello from Token Plan!"}'
+```
+
+Keys can come from `.env` too, if you prefer configuration over the UI:
+`docker run --rm ghcr.io/taha-svc/qwen-token-plan-gateway gen-key` prints a new one; add
+`TPG_API_KEYS=<key>` (comma-separated for several) to `.env` and `docker compose up -d`.
+
+**Upgrading:** `docker compose pull && docker compose up -d`. To stay on one build, use a
+`sha-<commit>` tag instead of `latest`.
+
+**Exposing it** beyond this machine: keep the port on `127.0.0.1` and put an HTTPS reverse proxy
+in front (the admin session cookie is `Secure`, which browsers accept over plain HTTP only on
+`localhost` and `127.0.0.1`). [`deploy/`](deploy/) has a hardened Compose file, file and
+Vault/OpenBao secrets, and reverse-proxy settings for streaming and large uploads. Every setting
+is in [Configuration](#configuration).
+
+### From source
+
+ffmpeg must be on `PATH`.
 
 ```sh
 cargo build --release
-./target/release/qwen-token-plan-gateway gen-key          # prints a client key and its SHA-256
-export TPG_UPSTREAM_API_KEY=sk-sp-...               # your Token Plan key
+./target/release/qwen-token-plan-gateway gen-key     # prints a client key and its SHA-256
+export TPG_UPSTREAM_API_KEY=sk-sp-...                # your Token Plan key
 export TPG_API_KEYS=tpg_...                          # one or more client keys, comma-separated
-./target/release/qwen-token-plan-gateway                  # listens on 127.0.0.1:8790
+./target/release/qwen-token-plan-gateway             # listens on 127.0.0.1:8790
 ```
 
-With Docker:
-
-```sh
-docker build -t qwen-token-plan-gateway .
-docker run -d -p 127.0.0.1:8790:8790 -v tpg-data:/data \
-  -e TPG_UPSTREAM_API_KEY -e TPG_API_KEYS qwen-token-plan-gateway
-```
-
-See [`deploy/`](deploy/) for a hardened Compose file and reverse-proxy notes.
+To build the image yourself: `docker build -t qwen-token-plan-gateway .`
 
 ## Admin UI
 
