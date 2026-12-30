@@ -354,7 +354,7 @@ class FallbackTests(unittest.TestCase):
 
     def setUp(self):
         self.repo = Repo()
-        self.head = self.repo.commit({"src/a.rs": "fn a() {}\n", "src/admin/ui/vendor/big.js": "x" * 100, "Cargo.lock": "lock\n"}, "add a")
+        self.head = self.repo.commit({"src/a.rs": "fn a() {}\n", "web/package-lock.json": "x" * 100, "Cargo.lock": "lock\n"}, "add a")
         self.bin = self.repo.path.parent / f"{self.repo.path.name}-coderabbit"
         self.bin.write_text(FAKE_CODERABBIT)
         self.bin.chmod(0o755)
@@ -380,7 +380,7 @@ class FallbackTests(unittest.TestCase):
         self.assertEqual(sent["auth"], "Bearer ci-key")
         diff = sent["body"]["messages"][1]["content"]
         self.assertIn("src/a.rs", diff)
-        self.assertNotIn("vendor/big.js", diff)
+        self.assertNotIn("package-lock.json", diff)
         self.assertNotIn("Cargo.lock", diff)
         self.assertIn(self.head, Path(self.home.name, "publish-gate-passed").read_text(), "a fallback pass is remembered")
 

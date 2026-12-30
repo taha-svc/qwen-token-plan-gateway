@@ -1,0 +1,150 @@
+/* Qwen Token Plan Gateway admin UI: Tailwind plus shadcn/ui's tokens, set to the brand palette.
+   Light and dark follow the OS. */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* why: dark mode follows the OS (as the UI always has), so `dark:` is a media variant rather
+   than shadcn's default .dark class. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+:root {
+  --radius: 0.75rem;
+  --background: #f6f7f9;
+  --foreground: #16181d;
+  --card: #ffffff;
+  --card-foreground: #16181d;
+  --popover: #ffffff;
+  --popover-foreground: #16181d;
+  --primary: #4f5be6;
+  --primary-foreground: #ffffff;
+  --secondary: #f0f1f5;
+  --secondary-foreground: #16181d;
+  --muted: #f0f1f5;
+  --muted-foreground: #646a76;
+  --accent: #f0f1f5;
+  --accent-foreground: #16181d;
+  --destructive: #b3261e;
+  --border: #e3e5ea;
+  --input: #e3e5ea;
+  --ring: #4f5be6;
+  --good: #1f7a45;
+  --warn: #9a6200;
+  --brand-gradient: linear-gradient(135deg, #3f63e0, #7b4ee6);
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0f1115;
+    --foreground: #e8eaef;
+    --card: #171a20;
+    --card-foreground: #e8eaef;
+    --popover: #171a20;
+    --popover-foreground: #e8eaef;
+    --primary: #8b93f8;
+    --primary-foreground: #0d1024;
+    --secondary: #20242c;
+    --secondary-foreground: #e8eaef;
+    --muted: #20242c;
+    --muted-foreground: #9aa1ad;
+    --accent: #20242c;
+    --accent-foreground: #e8eaef;
+    --destructive: #f08077;
+    --border: #2a2f38;
+    --input: #2a2f38;
+    --ring: #8b93f8;
+    --good: #5cc08a;
+    --warn: #e0a640;
+  }
+}
+
+@theme inline {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Model output in the chat, rendered from markdown (raw HTML is never rendered). */
+@layer components {
+  .markdown {
+    @apply leading-relaxed break-words;
+  }
+  .markdown > * + * {
+    @apply mt-3;
+  }
+  .markdown h1,
+  .markdown h2,
+  .markdown h3,
+  .markdown h4 {
+    @apply font-semibold;
+  }
+  .markdown h1 {
+    @apply text-xl;
+  }
+  .markdown h2 {
+    @apply text-lg;
+  }
+  .markdown ul {
+    @apply list-disc pl-5;
+  }
+  .markdown ol {
+    @apply list-decimal pl-5;
+  }
+  .markdown li + li {
+    @apply mt-1;
+  }
+  .markdown a {
+    @apply text-primary underline underline-offset-2;
+  }
+  .markdown code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.9em];
+  }
+  .markdown pre {
+    @apply overflow-x-auto rounded-lg border bg-muted p-3 text-sm;
+  }
+  .markdown pre code {
+    @apply bg-transparent p-0;
+  }
+  .markdown blockquote {
+    @apply border-l-2 pl-3 text-muted-foreground;
+  }
+  .markdown table {
+    @apply block overflow-x-auto text-sm;
+  }
+  .markdown th,
+  .markdown td {
+    @apply border px-2 py-1 text-left;
+  }
+}

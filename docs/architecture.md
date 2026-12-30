@@ -37,21 +37,88 @@ flowchart LR
 | `src/secrets/` | Upstream and client keys from a value, file or command, or the Vault/OpenBao add-on (`vault.rs`, Cargo feature `vault`); refreshed in the background |
 | `src/auth.rs` | Client keys as SHA-256 digests, constant-time comparison; two sources (configuration and UI-created) swapped independently |
 | `src/realtime/` | `/v1/realtime`: connection auth and limits (`mod.rs`), the socket loop (`bridge.rs`), GA/beta ⇄ Token Plan events (`translate.rs`, pure), resampling and G.711 (`audio.rs`), open sessions and client secrets (`registry.rs`) |
-| `src/admin/` | Admin UI: account, sessions, CSRF, lockout (`auth.rs`), its SQLite tables (`store.rs`), JSON API and the embedded static UI (`ui/`) |
+| `src/admin/` | Admin UI backend: account, sessions, CSRF, lockout (`auth.rs`), its SQLite tables (`store.rs`), the JSON API, the playground route, and serving the embedded UI |
+| `web/` | The admin UI: React + TypeScript, built by Vite into `web/dist/` (see [Admin UI](#admin-ui)) |
+| `build.rs` | Embeds `web/dist/` into the binary; fails with instructions if the UI isn't built |
 
 ## Admin UI
 
 ```mermaid
 flowchart LR
-  B[Browser] -->|/admin, static| UI[ui/index.html, app.js, app.css]
-  B -->|cookie + x-csrf-token| API["/admin/api/*"]
+  subgraph build["make ui (web/)"]
+    SRC[React + TypeScript] --> VITE[Vite] --> DIST["web/dist: index.html + hashed assets/"]
+  end
+  DIST -->|"build.rs embeds"| BIN[gateway binary]
+  B[Browser] -->|"/admin: embedded files"| BIN
+  B -->|"cookie + x-csrf-token"| API["/admin/api/*"]
+  B -->|"OpenAI SDK, same session"| PG["/admin/api/playground/*"]
+  PG -->|"in-process, as admin-playground"| V1["/v1 handlers"]
+  B -->|"ek_ secret as subprotocol"| RT["/v1/realtime"]
   API --> DB[(SQLite: admin_account, admin_sessions, admin_setup_tokens, api_keys)]
   API -->|create / revoke| KM[KeySet.managed]
   E[config / env / file / command / Vault keys] -->|refreshed| KX[KeySet.external]
-  C[API clients] -->|Bearer| V1["/v1/*"]
+  C[API clients] -->|Bearer| V1
   KM -->|checked by| V1
   KX -->|checked by| V1
 ```
+
+- **Built, then embedded.** `web/` is a Vite + React 19 + TypeScript (strict) app with Tailwind
+  and shadcn/ui components (copied into `web/src/components/ui/`, so they're ours to edit).
+  `make ui` builds it into `web/dist/`; `build.rs` walks that folder (std only, it never runs
+  npm) and generates a table of `(url, content type, bytes, immutable)` for `src/admin/mod.rs`
+  to serve. Vite's content-hashed `assets/*` are cached `immutable`; everything else, and every
+  API answer, is `no-store`. A missing `web/dist/` is a build error that says how to build it,
+  so a binary never ships without its UI. One `Makefile` builds it for people, both CIs and the
+  Dockerfile (a Node stage runs `make ui`, the Rust stage `make rust`).
+- **The stack, and what isn't in it.** TypeScript (strict, the native `tsc` 7), React 19, Vite,
+  Tailwind 4, shadcn/ui on Radix, `lucide-react` icons, the `openai` SDK, `react-markdown` +
+  `remark-gfm`, Biome (lint and format, with `noDangerouslySetInnerHtml`), Vitest for the few
+  pure functions worth it (the `<think>` splitter, transcript and event folding) and Playwright.
+  The chat view is our own, built from those components (Deep Chat's shadow DOM and inline
+  styles fought the CSP). Left out on purpose: a router, a data-fetching library, form and
+  state libraries, toasts and web fonts; each is a few lines here or not needed.
+- **No router or state library.** Hash routes (`lib/router.ts`, `#/<page>?<params>`) need no
+  server fallback and keep the old links working; each page is a lazy chunk. The session
+  context holds the CSRF token (in memory only; the cookie is `HttpOnly`) and a
+  `not_signed_in` answer from any call returns to sign-in. Pages own their data (`useApi`).
+- **The CSP didn't loosen.** `script-src 'self'; style-src 'self'`, no inline code, no CDN,
+  `connect-src 'self'`. Vite's module-preload polyfill is off and nothing is inlined as a
+  `data:` URL. Radix components that inject a `<style>` element (Select and Dialog lock
+  scrolling that way) aren't used: selects are native `<select>` and confirmations a native
+  `<dialog>`. The browser suite fails on any CSP violation, so a component that breaks this is
+  caught.
+- **The playground uses the official OpenAI JS SDK** (`lib/openai.ts`) with
+  `baseURL: /admin/api/playground`, a placeholder key, `maxRetries: 0` (billed calls are never
+  retried silently) and a `fetch` that adds the session's CSRF token. That route forwards only
+  `content-type`, `accept` and `content-length`, so the SDK's `Authorization` and
+  `x-stainless-*` headers never reach `/v1` (pinned by `admin_e2e`). The SDK loads only with the
+  playground's chunk.
+- **Playground route.** `/admin/api/playground/*` runs an allowlisted set of `/v1` requests
+  through the same router in-process (`tower::ServiceExt::oneshot`), without the client-key
+  layer, as the `admin-playground` label. It sits behind the session + CSRF check, so a session
+  still never reaches `/v1` directly, and the allowlist keeps it off listing, deleting and
+  passthrough routes.
+- **Voice tab** (`playground/voice/`). A browser can't set headers on a WebSocket, so the tab
+  mints a one-use client secret through the playground (billed to `admin-playground`) and opens
+  the SDK's realtime socket to `/v1/realtime` with it, exactly as a customer's web app would.
+  The SDK only allows `ws:` when the base URL says `ws:`, so plain-http gateways get it spelled
+  out. The microphone is captured by an AudioWorklet (built as its own hashed file, so the CSP
+  holds) at the device's rate, which the gateway resamples; audio captured while the socket
+  opens is held and sent once it is open. Unmounting (leaving the playground, signing out)
+  closes the socket and frees the microphone.
+- **Model output is text.** Chat answers render as markdown through `react-markdown` without
+  `rehype-raw`, so HTML in them is shown, never rendered; nothing uses `dangerouslySetInnerHTML`.
+- **Models page.** `admin/catalog.rs` holds what each API does and its examples, and groups the
+  live catalog by `models::Family` (including `Realtime`, so the realtime model isn't shown as
+  chat) with the per-model limits from `video_spec` / `image_min_pixels`.
+- **Browser tests** (`web/e2e/`, Playwright) run the real debug gateway against the fake Token
+  Plan (`examples/fake_token_plan.rs`, the Rust tests' fake as a program) in four projects:
+  1280 and 390 px wide, light and dark. Every test fails on a console error, a CSP violation or
+  horizontal overflow (measured against the viewport, since an emulated phone widens its layout
+  to fit overflowing content). Chromium's fake microphone drives recording and voice.
+- **Licences.** `web/scripts/licenses.mjs` runs with every build: it writes the runtime
+  packages' licences to `dist/licenses.txt` (served at `/admin/licenses.txt`) and fails the
+  build on anything but MIT, Apache-2.0, BSD, ISC or 0BSD. Versions are pinned exactly.
 
 - **Account source.** `TPG_ADMIN_PASSWORD[_HASH]` wins and disables setup; otherwise the account
   lives in `admin_account`. First-run setup needs a setup token (SHA-256 stored, 1 hour), logged
@@ -61,28 +128,6 @@ flowchart LR
   API only the managed ones, so neither can drop the other's keys. Labels stay
   `key-<sha256[..8]>` for every source, so usage and video ownership don't depend on where a key
   came from.
-- **Playground.** `/admin/api/playground/*` runs an allowlisted set of `/v1` requests through
-  the same router in-process (`tower::ServiceExt::oneshot`), without the client-key layer, as
-  the `admin-playground` label. It sits behind the session + CSRF check, so a session still
-  never reaches `/v1` directly, and the allowlist keeps it off listing, deleting and passthrough
-  routes.
-- **Voice tab** (`ui/voice.js`). A browser can't set headers on a WebSocket, so the tab mints
-  a one-use client secret through the playground (billed to `admin-playground`) and connects
-  to `/v1/realtime` with it as a subprotocol, exactly as a customer's web app would. The mic
-  is captured by an AudioWorklet (`ui/realtime-worklet.js`, same origin, so the CSP stays
-  `script-src 'self'`) at the device's rate, which the gateway resamples; audio captured while
-  the socket opens is held and sent once it is open. Leaving the page stops the session
-  (`lib.js` `onLeave`).
-- **Models page.** `admin/catalog.rs` holds what each API does and its examples, and groups the
-  live catalog by `models::Family` (including `Realtime`, so the realtime model isn't shown as
-  chat) with the per-model limits from `video_spec` / `image_min_pixels`.
-- **Vendored components.** The playground uses Deep Chat (chat) and Shoelace (controls), pinned
-  and bundled by `scripts/vendor-ui.sh` into `ui/vendor/` (committed, versioned file names,
-  served `immutable`), so there's no CDN and the CSP stays `script-src 'self'`. Deep Chat's
-  markdown renders with raw HTML off. `connect-src data:` is only for Shoelace's built-in icons.
-- **No front-end build.** Vanilla JS builds every element with `textContent` (no `innerHTML`),
-  and the CSP allows same-origin scripts and styles only, so key names and prompts can't inject
-  markup. Each navigation renders off-screen and is shown only if it is still the latest.
 
 ## Request flow (speech, as an example)
 

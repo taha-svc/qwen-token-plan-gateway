@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renders the admin UI's PNG icons from src/admin/ui/brand/icon.svg with headless Chromium.
+"""Renders the admin UI's PNG icons from web/public/icon.svg with headless Chromium.
 
     pip install playwright && playwright install chromium   # once
     python3 scripts/render-icons.py
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-BRAND = Path(__file__).resolve().parent.parent / "src/admin/ui/brand"
+BRAND = Path(__file__).resolve().parent.parent / "web/public"
 SVG = (BRAND / "icon.svg").read_text()
 # (file, size, inset fraction, full-bleed background)
 ICONS = [

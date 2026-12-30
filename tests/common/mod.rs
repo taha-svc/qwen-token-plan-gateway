@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+mod scripted_chat;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -131,15 +133,19 @@ async fn chat(State(f): State<Fake>, headers: HeaderMap, body: Bytes) -> Respons
         )
             .into_response();
     }
-    if req["stream"] == json!(true) {
-        let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n\n";
-        return ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response();
+    scripted_chat::chat_completion(&req)
+}
+
+async fn responses(State(f): State<Fake>, headers: HeaderMap, body: Bytes) -> Response {
+    let req = f.record("/compatible-mode/v1/responses", &headers, &body);
+    if !authorized(&headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({ "error": { "message": "bad key" } })),
+        )
+            .into_response();
     }
-    axum::Json(
-        json!({ "id": "chatcmpl-1", "object": "chat.completion", "model": req["model"],
-        "choices": [{ "index": 0, "message": { "role": "assistant", "content": "Hello" }, "finish_reason": "stop" }] }),
-    )
-    .into_response()
+    scripted_chat::response(&req)
 }
 
 /// Answers each question by type with the field shapes recorded in P0.
@@ -288,6 +294,7 @@ async fn oss(State(f): State<Fake>, Path(name): Path<String>) -> Response {
     let (bytes, ct) = match name.as_str() {
         "speech.mp3" => (fixture("tts_sample.mp3"), "audio/mpeg"),
         "speech.wav" => (fixture("tone.wav"), "audio/wav"),
+        "speech.opus" => (fixture("tone.opus"), "audio/ogg"),
         "image.png" => (fixture("tiny.png"), "image/png"),
         "video.mp4" if *f.0.fail_video_download.lock().unwrap() => return StatusCode::FORBIDDEN.into_response(),
         "video.mp4" => (fixture("clip.mp4"), "video/mp4"),
@@ -340,7 +347,8 @@ async fn realtime(
 
 /// Plays Token Plan's realtime model from the B0 recording: speech (≥ 1 s of input) gets the
 /// recorded turn (a function call when tools are set, else a spoken answer), a function result
-/// plus `response.create` gets the recorded follow-up, a typed message the recorded text reply.
+/// plus `response.create` gets the recorded follow-up, a typed message the recorded text reply,
+/// and a push-to-talk commit is acknowledged.
 /// `test.drop` drops the connection without a close frame; `test.close` closes it cleanly.
 async fn fake_realtime_session(f: Fake, model: String, mut socket: axum::extract::ws::WebSocket) {
     use axum::extract::ws::Message;
@@ -409,6 +417,11 @@ async fn fake_realtime_session(f: Fake, model: String, mut socket: axum::extract
                 }
             }
             "input_audio_buffer.append" => {}
+            // Push to talk (turn_detection off): the recorded acknowledgement, then the client's
+            // response.create gets a reply.
+            "input_audio_buffer.commit" => {
+                send(&mut socket, &json!({"type": "input_audio_buffer.committed", "event_id": "event_k", "previous_item_id": null, "item_id": "item_ptt"})).await;
+            }
             "conversation.item.create" => {
                 last_item = ev["item"]["type"].as_str().unwrap_or_default().to_owned();
                 if last_item == "function_call_output" {
@@ -445,10 +458,16 @@ async fn fake_realtime_session(f: Fake, model: String, mut socket: axum::extract
 }
 
 pub async fn spawn_fake() -> (Fake, SocketAddr) {
+    spawn_fake_on("127.0.0.1:0").await
+}
+
+/// The fake on a given address (`examples/fake_token_plan.rs` uses a fixed port).
+pub async fn spawn_fake_on(addr: &str) -> (Fake, SocketAddr) {
     let fake = Fake(Arc::default());
     let app = Router::new()
         .route("/compatible-mode/v1/models", get(models))
         .route("/compatible-mode/v1/chat/completions", post(chat))
+        .route("/compatible-mode/v1/responses", post(responses))
         .route("/compatible-mode/v1/systemone", post(decisions))
         .route("/api/v1/services/audio/tts/SpeechSynthesizer", post(tts))
         .route(
@@ -464,7 +483,9 @@ pub async fn spawn_fake() -> (Fake, SocketAddr) {
         .route("/api-ws/v1/realtime", get(realtime))
         .layer(axum::extract::DefaultBodyLimit::disable())
         .with_state(fake.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .unwrap_or_else(|e| panic!("binding the fake Token Plan to {addr}: {e}"));
     let addr = listener.local_addr().unwrap();
     *fake.0.base.lock().unwrap() = format!("http://{addr}");
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

@@ -32,75 +32,17 @@ use crate::error::ApiError;
 use crate::state::AppState;
 use crate::videos::{status, to_openai};
 
-/// The UI's files, embedded in the binary: (path, content type, body, immutable). Vendored
-/// files (scripts/vendor-ui.sh) carry their version in the name, so browsers may keep them.
-const ASSETS: &[(&str, &str, &str, bool)] = &[
-    ("/admin/app.js", JS, include_str!("ui/app.js"), false),
-    ("/admin/lib.js", JS, include_str!("ui/lib.js"), false),
-    ("/admin/models.js", JS, include_str!("ui/models.js"), false),
-    ("/admin/playground.js", JS, include_str!("ui/playground.js"), false),
-    ("/admin/controls.js", JS, include_str!("ui/controls.js"), false),
-    ("/admin/voice.js", JS, include_str!("ui/voice.js"), false),
-    (
-        "/admin/realtime-worklet.js",
-        JS,
-        include_str!("ui/realtime-worklet.js"),
-        false,
-    ),
-    ("/admin/app.css", CSS, include_str!("ui/app.css"), false),
-    (
-        "/admin/vendor/deep-chat-2.5.1.js",
-        JS,
-        include_str!("ui/vendor/deep-chat-2.5.1.js"),
-        true,
-    ),
-    (
-        "/admin/vendor/shoelace-2.20.1.js",
-        JS,
-        include_str!("ui/vendor/shoelace-2.20.1.js"),
-        true,
-    ),
-    (
-        "/admin/vendor/shoelace-2.20.1.css",
-        CSS,
-        include_str!("ui/vendor/shoelace-2.20.1.css"),
-        true,
-    ),
-    (
-        "/admin/vendor/LICENSES.txt",
-        "text/plain; charset=utf-8",
-        include_str!("ui/vendor/LICENSES.txt"),
-        false,
-    ),
-    (
-        "/admin/icon.svg",
-        "image/svg+xml",
-        include_str!("ui/brand/icon.svg"),
-        false,
-    ),
-    (
-        "/admin/manifest.webmanifest",
-        "application/manifest+json",
-        include_str!("ui/brand/manifest.webmanifest"),
-        false,
-    ),
-];
-/// PNG icons (home screen, manifest), rendered from ui/brand/icon.svg by scripts/render-icons.py.
-const IMAGES: &[(&str, &[u8])] = &[
-    (
-        "/admin/apple-touch-icon.png",
-        include_bytes!("ui/brand/apple-touch-icon.png"),
-    ),
-    ("/admin/icon-192.png", include_bytes!("ui/brand/icon-192.png")),
-    ("/admin/icon-512.png", include_bytes!("ui/brand/icon-512.png")),
-    (
-        "/admin/icon-maskable-512.png",
-        include_bytes!("ui/brand/icon-maskable-512.png"),
-    ),
-];
-const JS: &str = "text/javascript; charset=utf-8";
-const CSS: &str = "text/css; charset=utf-8";
-const INDEX_HTML: &str = include_str!("ui/index.html");
+/// One file of the built admin UI (`web/dist`), embedded by `build.rs`.
+struct Asset {
+    url: &'static str,
+    content_type: &'static str,
+    body: &'static [u8],
+    /// Content-hashed (under `assets/`), so it may be cached for good.
+    immutable: bool,
+}
+
+include!(concat!(env!("OUT_DIR"), "/admin_assets.rs"));
+
 /// The key label playground calls are recorded under (usage, caps, video ownership). Client
 /// key labels are `key-<hex>`, so it can't collide with one.
 pub const PLAYGROUND_LABEL: &str = "admin-playground";
@@ -201,32 +143,17 @@ pub fn router(state: AppState, playground: axum::Router) -> Router<AppState> {
         )
         .layer(middleware::from_fn_with_state(state.clone(), require_session));
     let mut public = Router::new();
-    for (path, content_type, body, immutable) in ASSETS {
-        public = public.route(
-            path,
-            get(move || async move {
-                let mut resp = asset(body, content_type);
-                if *immutable {
-                    resp.headers_mut().insert(
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static("public, max-age=31536000, immutable"),
-                    );
-                }
-                resp
-            }),
-        );
+    for file in ADMIN_ASSETS {
+        public = public.route(file.url, get(move || async move { serve(file) }));
     }
-    for (path, body) in IMAGES {
-        public = public.route(path, get(move || async move { png(body) }));
-    }
+    let favicon = ADMIN_ASSETS
+        .iter()
+        .find(|f| f.url == "/admin/icon-192.png")
+        .expect("web/public has icon-192.png");
     public
         .route("/", get(|| async { Redirect::to("/admin") }))
         // Browsers ask for it on every page; without this it falls through to the key check.
-        .route("/favicon.ico", get(|| async { png(IMAGES[1].1) }))
-        .route(
-            "/admin",
-            get(|| async { asset(INDEX_HTML, "text/html; charset=utf-8") }),
-        )
+        .route("/favicon.ico", get(move || async move { serve(favicon) }))
         .route("/admin/", get(|| async { Redirect::permanent("/admin") }))
         .route("/admin/api/state", get(session_state))
         .route("/admin/api/setup", post(setup))
@@ -235,17 +162,19 @@ pub fn router(state: AppState, playground: axum::Router) -> Router<AppState> {
         .layer(middleware::from_fn(security_headers))
 }
 
-fn png(body: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, "image/png")], body).into_response()
+fn serve(file: &'static Asset) -> Response {
+    let mut resp = ([(header::CONTENT_TYPE, file.content_type)], file.body).into_response();
+    if file.immutable {
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    resp
 }
 
-fn asset(body: &'static str, content_type: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, content_type)], body).into_response()
-}
-
-/// Same-origin scripts and styles only, no framing, no referrer, nothing cached. `connect-src
-/// data:` is for Shoelace, which fetches its built-in icons from data: URLs (they never leave
-/// the browser).
+/// Same-origin scripts and styles only, no framing, no referrer, nothing cached. Images and media
+/// may also be `blob:` (the playground's generated images and speech) and images `data:`.
 async fn security_headers(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
@@ -253,13 +182,13 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; \
-             connect-src 'self' data:; media-src 'self' blob:; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+             connect-src 'self'; media-src 'self' blob:; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         ),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    // Admin pages and API answers are never cached; versioned vendor files set their own.
+    // Admin pages and API answers are never cached; content-hashed assets set their own.
     h.entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
     resp

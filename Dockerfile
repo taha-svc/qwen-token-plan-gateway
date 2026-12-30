@@ -4,18 +4,36 @@
 # ffmpeg for AAC/FLAC output, image conversion, long-audio splitting and thumbnails.
 
 ARG RUST_VERSION=1
+# Major version from web/.nvmrc; both CIs pass it, so this default only applies to a plain
+# `docker build .`. (-bookworm, not -slim: the slim image has no make.)
+ARG NODE_VERSION=22
+
+# The admin UI, built from web/ with the locked dependencies.
+FROM node:${NODE_VERSION}-bookworm AS web
+WORKDIR /src
+COPY web/package.json web/package-lock.json web/
+RUN cd web && npm ci --no-audit --no-fund
+COPY Makefile ./
+COPY web ./web
+RUN make ui
+
 FROM rust:${RUST_VERSION}-bookworm AS build
 WORKDIR /src
 
-# Dependency layer: build against stub sources so a code change only recompiles this crate.
-COPY Cargo.toml Cargo.lock ./
-RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
- && cargo build --release --locked && rm -rf src
+# Dependency layer: build against stub sources (and a stub UI for build.rs) so a code or UI
+# change only recompiles this crate.
+COPY Cargo.toml Cargo.lock build.rs ./
+RUN mkdir -p src web/dist && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
+ && echo '<!doctype html>' > web/dist/index.html && touch web/dist/icon-192.png \
+ && cargo build --release --locked && rm -rf src web/dist
 
+COPY Makefile ./
+COPY --from=web /src/web/dist ./web/dist
 COPY src ./src
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin qwen-token-plan-gateway \
- && mkdir -p /out/data
-
+# why: COPY keeps the web stage's file times, which predate the stub build above, so without the
+# touch Cargo would think web/dist is unchanged and keep the stub UI embedded.
+RUN touch src/main.rs src/lib.rs && find web/dist -type f -exec touch {} + \
+ && make rust && mkdir -p /out/data
 
 FROM mwader/static-ffmpeg:7.1 AS ffmpeg
 

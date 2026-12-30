@@ -106,7 +106,10 @@ async fn first_visit_requires_setup_with_a_setup_token() {
         csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"),
         "{csp}"
     );
-    assert!(page.text().await.unwrap().contains("/admin/app.js"));
+    assert!(
+        page.text().await.unwrap().contains(r#"src="/admin/assets/"#),
+        "the page loads the built, content-hashed UI"
+    );
     let root = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -425,41 +428,75 @@ async fn resetting_the_admin_reopens_setup() {
     assert_eq!(a.get("state").await.1, json!({ "mode": "setup" }));
 }
 
+/// Every file of the built UI (`web/dist`), as (URL, expected content type, content-hashed).
+fn built_ui_files() -> Vec<(String, &'static str, bool)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/dist");
+    let mut files = Vec::new();
+    walk(&dist, &mut files);
+    files
+        .into_iter()
+        .map(|path| {
+            let rel = path.strip_prefix(&dist).unwrap().to_str().unwrap().replace('\\', "/");
+            let ty = match rel.rsplit('.').next().unwrap() {
+                "html" => "text/html",
+                "js" => "text/javascript",
+                "css" => "text/css",
+                "svg" => "image/svg+xml",
+                "png" => "image/png",
+                "webmanifest" => "application/manifest+json",
+                "txt" => "text/plain",
+                other => panic!("the test doesn't know .{other} files"),
+            };
+            let url = if rel == "index.html" {
+                "/admin".to_owned()
+            } else {
+                format!("/admin/{rel}")
+            };
+            (url, ty, rel.starts_with("assets/"))
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn every_ui_file_is_served_with_its_type() {
     let g = gateway().await;
-    for (path, ty) in [
-        ("app.js", "text/javascript"),
-        ("lib.js", "text/javascript"),
-        ("models.js", "text/javascript"),
-        ("playground.js", "text/javascript"),
-        ("app.css", "text/css"),
-        ("vendor/deep-chat-2.5.1.js", "text/javascript"),
-        ("vendor/shoelace-2.20.1.js", "text/javascript"),
-        ("vendor/shoelace-2.20.1.css", "text/css"),
-        ("vendor/LICENSES.txt", "text/plain"),
-        ("controls.js", "text/javascript"),
-        ("voice.js", "text/javascript"),
-        ("realtime-worklet.js", "text/javascript"),
-        ("icon.svg", "image/svg+xml"),
-        ("manifest.webmanifest", "application/manifest+json"),
-        ("apple-touch-icon.png", "image/png"),
-        ("icon-192.png", "image/png"),
-        ("icon-512.png", "image/png"),
-        ("icon-maskable-512.png", "image/png"),
+    let files = built_ui_files();
+    assert!(
+        files.iter().any(|(_, ty, hashed)| *hashed && *ty == "text/javascript"),
+        "a built bundle"
+    );
+    for want in [
+        "/admin/icon.svg",
+        "/admin/manifest.webmanifest",
+        "/admin/icon-192.png",
+        "/admin/licenses.txt",
     ] {
-        let resp = g.client.get(format!("{}/admin/{path}", g.url)).send().await.unwrap();
-        assert_eq!(resp.status(), 200, "{path}");
+        assert!(files.iter().any(|(url, ..)| url == want), "{want} is part of the build");
+    }
+    for (url, ty, hashed) in &files {
+        let resp = g.client.get(format!("{}{url}", g.url)).send().await.unwrap();
+        assert_eq!(resp.status(), 200, "{url}");
         assert!(
             resp.headers()["content-type"].to_str().unwrap().starts_with(ty),
-            "{path}"
+            "{url}"
         );
-        // Versioned vendor files may be cached for good; everything else never.
+        // Content-hashed files may be cached for good; everything else never.
         let cache = resp.headers()["cache-control"].to_str().unwrap().to_owned();
-        let versioned = path.starts_with("vendor/") && !path.ends_with(".txt");
-        assert_eq!(cache.contains("immutable"), versioned, "{path}: {cache}");
-        assert_eq!(cache == "no-store", !versioned, "{path}: {cache}");
+        assert_eq!(cache.contains("immutable"), *hashed, "{url}: {cache}");
+        assert_eq!(cache == "no-store", !*hashed, "{url}: {cache}");
     }
+    let gone = g.client.get(format!("{}/admin/app.js", g.url)).send().await.unwrap();
+    assert_ne!(gone.status(), 200, "the hand-written UI is no longer served");
     let csp = g.client.get(format!("{}/admin", g.url)).send().await.unwrap().headers()[CONTENT_SECURITY_POLICY]
         .to_str()
         .unwrap()
@@ -469,8 +506,8 @@ async fn every_ui_file_is_served_with_its_type() {
         "speech plays from a blob URL: {csp}"
     );
     assert!(
-        csp.contains("connect-src 'self' data:"),
-        "Shoelace fetches its icons from data: URLs: {csp}"
+        csp.contains("connect-src 'self';"),
+        "fetches and sockets go to the gateway only: {csp}"
     );
     assert!(
         csp.contains("script-src 'self';"),
@@ -600,6 +637,41 @@ async fn the_playground_runs_real_handlers_under_its_own_label() {
         "{labels:?}"
     );
     assert_eq!(usage["key_names"]["admin-playground"], "Admin playground");
+}
+
+/// The admin UI calls the playground through the OpenAI JS SDK, which always sends an
+/// `Authorization` header (a placeholder key) and `x-stainless-*` headers. Neither may reach the
+/// `/v1` handlers: even a real client key in `Authorization` must not move the call to that key.
+#[tokio::test]
+async fn the_playground_ignores_the_sdks_authorization_and_stainless_headers() {
+    let g = gateway().await;
+    let mut a = set_up(&g).await;
+    let speech = a
+        .request(reqwest::Method::POST, "playground/audio/speech")
+        .bearer_auth(CLIENT_KEY)
+        .header("x-stainless-lang", "js")
+        .header("x-stainless-retry-count", "0")
+        .header("x-stainless-os", "Linux")
+        .json(&json!({ "model": "tts-1", "input": "Hello", "voice": "nova", "response_format": "wav" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(speech.status(), 200);
+    let tts = &g.fake.seen_at("/api/v1/services/audio/tts/SpeechSynthesizer")[0];
+    assert_eq!(tts.auth, format!("Bearer {UPSTREAM_KEY}"));
+
+    let (_, usage) = a.get("usage?days=1").await;
+    let labels: Vec<&str> = usage["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        labels,
+        [qwen_token_plan_gateway::admin::PLAYGROUND_LABEL],
+        "not the client key's"
+    );
 }
 
 #[tokio::test]

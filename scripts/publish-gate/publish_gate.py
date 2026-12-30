@@ -254,8 +254,8 @@ def run_coderabbit(base: str, home: str) -> tuple[int, list[dict]]:
 
 
 # The fallback reviewer: an OpenAI-compatible chat endpoint, used when CodeRabbit can't give a
-# verdict. Vendored files, the lockfile and binaries are left out of what it reads.
-REVIEW_EXCLUDES = [":!src/admin/ui/vendor", ":!Cargo.lock", ":!*.png", ":!*.jpg", ":!*.mp3", ":!*.mp4", ":!*.wav"]
+# verdict. Lockfiles and binaries are left out of what it reads.
+REVIEW_EXCLUDES = [":!Cargo.lock", ":!web/package-lock.json", ":!*.png", ":!*.jpg", ":!*.mp3", ":!*.mp4", ":!*.opus", ":!*.wav"]
 CHUNK_CHARS = 60_000
 FILE_CHARS = 40_000
 SEVERITIES = ("high", "medium", "low")

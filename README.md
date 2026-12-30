@@ -188,17 +188,18 @@ is in [Configuration](#configuration).
 
 ### From source
 
-ffmpeg must be on `PATH`.
+You need Rust, Node (the version in [`web/.nvmrc`](web/.nvmrc)) to build the admin UI, and
+ffmpeg on `PATH` at run time.
 
 ```sh
-cargo build --release
+make                                                 # builds the admin UI, then the binary
 ./target/release/qwen-token-plan-gateway gen-key     # prints a client key and its SHA-256
 export TPG_UPSTREAM_API_KEY=sk-sp-...                # your Token Plan key
 export TPG_API_KEYS=tpg_...                          # one or more client keys, comma-separated
 ./target/release/qwen-token-plan-gateway             # listens on 127.0.0.1:8790
 ```
 
-To build the image yourself: `docker build -t qwen-token-plan-gateway .`
+To build the image yourself: `make image` (or `docker build -t qwen-token-plan-gateway .`).
 
 ## Admin UI
 
@@ -324,13 +325,34 @@ caps and private video list. Give the router its own key, separate from keys use
 ## Development
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked          # needs ffmpeg on PATH
+make check        # everything CI runs: lint, types and unit tests for the UI, the UI build,
+                  # cargo fmt, clippy and tests, and the browser tests
+make e2e          # just the browser tests (CHROMIUM=/usr/bin/chromium uses a system Chromium;
+                  # otherwise Playwright downloads its own)
 ```
 
-The tests are end-to-end. They run the real gateway against a fake Token Plan and a fake result
-host, using responses recorded from the live API (`tests/fixtures/`).
+Besides Rust and Node, the checks need ffmpeg, Python 3 and Chromium.
+`cd web && TPG_UPSTREAM_API_KEY=sk-sp-... npm run e2e:live` runs one real request per playground
+tab against Token Plan (**it spends credits**; `TPG_E2E_VIDEO=1` adds one 2-second video).
+
+The tests are end-to-end. The Rust ones run the real gateway against a fake Token Plan and a
+fake result host, using responses recorded from the live API (`tests/fixtures/`). The browser
+tests (`web/e2e/`, Playwright) drive the admin UI against a debug build of the gateway and the
+same fake, on a desktop and a phone screen in light and dark mode, and fail on any console
+error, Content-Security-Policy violation or sideways scrolling.
+
+**Working on the admin UI.** The UI is React + TypeScript in [`web/`](web/), built with Vite and
+embedded into the binary (the Rust build stops with instructions if it isn't built). For a live
+reloading loop, run a gateway on port 8790 and the Vite dev server beside it:
+
+```sh
+make ui                                               # once, so the Rust build has a UI to embed
+TPG_ADMIN_SECURE_COOKIE=false TPG_UPSTREAM_API_KEY=sk-sp-... cargo run
+make dev                                              # http://localhost:5173/admin/
+```
+
+The dev server forwards `/admin/api` and `/v1` (including the realtime WebSocket) to the gateway
+(`TPG_DEV_GATEWAY` points it elsewhere; `make dev DEV_PORT=5199` if 5173 is taken).
 `scripts/smoke.py` is an opt-in live check through the official OpenAI Python SDK. **It spends
 Token Plan credits.** `--video` adds one 2-second video.
 
