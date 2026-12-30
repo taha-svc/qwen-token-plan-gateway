@@ -93,6 +93,11 @@ jobs:
   manifest:
     needs: image
     if: github.event_name == 'push'
+    # One publish at a time per ref, and a newer pending run replaces an older one, so latest
+    # can't be moved back by a slower run of an earlier commit.
+    concurrency:
+      group: ghcr-manifest-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       contents: read

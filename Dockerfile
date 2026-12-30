@@ -13,10 +13,9 @@ RUN mkdir -p src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
  && cargo build --release --locked && rm -rf src
 
 COPY src ./src
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin qwen-token-plan-gateway
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked --bin qwen-token-plan-gateway \
+ && mkdir -p /out/data
 
-ARG APP_UID=65532
-RUN mkdir -p /out/data && chown ${APP_UID}:${APP_UID} /out/data
 
 FROM mwader/static-ffmpeg:7.1 AS ffmpeg
 
@@ -24,7 +23,9 @@ FROM gcr.io/distroless/cc-debian12:nonroot
 ARG APP_UID=65532
 COPY --from=ffmpeg /ffmpeg /usr/local/bin/
 COPY --from=build /src/target/release/qwen-token-plan-gateway /usr/local/bin/qwen-token-plan-gateway
-COPY --from=build /out/data /data
+# Owned by the runtime user, so a fresh named volume mounted here is writable. (COPY --from
+# doesn't keep the build stage's ownership, so it is set here.)
+COPY --from=build --chown=${APP_UID}:${APP_UID} /out/data /data
 
 # Mutable state (SQLite ledger, cached videos) lives in /data. Secrets come from env vars, files
 # (TPG_*_FILE) or the Vault/OpenBao add-on (TPG_*_VAULT); see README.md.

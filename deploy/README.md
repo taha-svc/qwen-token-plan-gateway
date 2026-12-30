@@ -20,12 +20,12 @@ flowchart LR
 mkdir -p ~/qwen-token-plan-gateway/data && chmod 700 ~/qwen-token-plan-gateway/data
 cd ~/qwen-token-plan-gateway
 cp /path/to/checkout/deploy/compose.yaml compose.yaml
-docker build -t qwen-token-plan-gateway /path/to/checkout     # or pull your published image
 cat > .env <<ENV
 TPG_UID=$(id -u)
 TPG_GID=$(id -g)
 TPG_PUBLISH=127.0.0.1:8790
 ENV
+docker compose pull    # ghcr.io/taha-svc/qwen-token-plan-gateway (set TPG_IMAGE for your own build)
 ```
 
 Then pick where secrets come from:

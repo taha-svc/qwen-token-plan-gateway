@@ -3,7 +3,7 @@
 # `.env.secrets` if you use env-var secrets), then `docker compose up -d`. See deploy/README.md.
 services:
   qwen-token-plan-gateway:
-    image: ${TPG_IMAGE:-token-plan-gateway}:${TPG_TAG:-latest}
+    image: ${TPG_IMAGE:-ghcr.io/taha-svc/qwen-token-plan-gateway}:${TPG_TAG:-latest}
     container_name: qwen-token-plan-gateway
     restart: unless-stopped
     # Run as the host user that owns the data dir.
