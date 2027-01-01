@@ -268,6 +268,23 @@ fn model_of(state: &AppState, session: Option<&Value>) -> Result<String, ApiErro
     Ok(requested)
 }
 
+/// OpenAI's WebRTC entry points (`POST /v1/realtime/calls`, the older `POST /v1/realtime`, and
+/// the per-call routes): refused with a pointer to the WebSocket.
+///
+/// why: Token Plan's realtime model is WebSocket-only, so WebRTC would make the gateway a media
+/// peer (ICE, DTLS, Opus, a published UDP range) for no upstream gain. Answered before the key
+/// check, since a WebRTC browser presents an `ek_` secret that `require_key` doesn't take and a
+/// 401 would send people looking in the wrong place; the answer reveals nothing.
+pub async fn webrtc_unsupported() -> ApiError {
+    ApiError::invalid(
+        "WebRTC isn't supported: this gateway's /v1/realtime is WebSocket-only. Connect to \
+         wss://<gateway>/v1/realtime?model=<model> instead; browsers mint a one-use secret with \
+         POST /v1/realtime/client_secrets and pass it as the subprotocol \
+         openai-insecure-api-key.<secret>.",
+    )
+    .with_code("unsupported_transport")
+}
+
 /// `POST /v1/realtime/client_secrets` (GA): a secret for one browser connection.
 pub async fn client_secret(
     State(state): State<AppState>,

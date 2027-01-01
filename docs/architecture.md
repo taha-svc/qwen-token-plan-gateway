@@ -193,6 +193,11 @@ sequenceDiagram
   ratio, state kept across chunks, flushed at a commit or the end of a reply) rather than a
   dependency. Token Plan's output is 24 kHz like OpenAI's, so PCM output passes through
   untouched; only G.711 output is converted.
+- **WebSocket only.** OpenAI's WebRTC entry points (`/v1/realtime/calls`, `POST /v1/realtime`)
+  answer `unsupported_transport` before any key check (a WebRTC browser presents an `ek_`
+  secret, and a 401 would mislead). Token Plan has no WebRTC, so supporting it would mean
+  terminating ICE/DTLS/SRTP and Opus in the gateway and publishing UDP ports past the reverse
+  proxy: a lot of surface for clients that can use the WebSocket.
 - **Client secrets** live in memory (SHA-256 of the secret, one use, 10 s–2 h). A restart
   invalidates them, which is fine for something meant to be used within seconds.
 - **Facts from the B0 probe** (`tests/fixtures/realtime_b0.jsonl`, which the fake upstream in

@@ -34,7 +34,7 @@ One static Rust binary plus ffmpeg. Results are returned as bytes, not as Token 
 | `POST /v1/audio/transcriptions` | `qwen-audio-3.0-asr-flash` | `json`, `text`, `verbose_json` (segments, word timestamps), `srt`, `vtt`; `language`, `prompt`; audio over 5 minutes is split at pauses and stitched; `stream: true` |
 | `POST /v1/images/generations`, `/v1/images/edits` | `qwen-image-3.0-pro`, `wan2.7-image`, `wan2.7-image-pro` | `b64_json` (default) or `url`; png/jpeg/webp; `n`; edits from multipart or JSON |
 | `POST /v1/videos`, `GET /v1/videos[/{id}]`, `DELETE`, `/content`, `/remix`, `/edits`, `/extensions` | `wan3.0-video`, `happywan`, `happyhorse-1.1-t2v` | async tasks tracked in a local ledger; finished videos cached; `thumbnail` and `spritesheet` variants |
-| `GET /v1/realtime` (WebSocket) | `qwen-audio-3.0-realtime-plus` | OpenAI's Realtime API, GA or beta: speech in and out, transcripts, function calling, server or semantic VAD; PCM16 24 kHz (or 8–48 kHz) and G.711 µ-law/A-law; `POST /v1/realtime/client_secrets` for browsers |
+| `GET /v1/realtime` (WebSocket) | `qwen-audio-3.0-realtime-plus` | OpenAI's Realtime API, GA or beta: speech in and out, transcripts, function calling, server or semantic VAD; PCM16 24 kHz (or 8–48 kHz) and G.711 µ-law/A-law; `POST /v1/realtime/client_secrets` for browsers; WebSocket only, no WebRTC |
 | `POST /v1/decisions` | `decision-model` | predicate, choice (typed values) and score questions; text, JSON and image input |
 | `POST /v1/chat/completions`, `/v1/responses`, any other `/v1/*` | Token Plan's compatible mode | byte-for-byte passthrough, streaming included |
 | `GET /v1/models` | live catalog + aliases | each entry says which endpoint serves it (`x_gateway_endpoint`) |
@@ -97,6 +97,14 @@ model and back:
 `POST /v1/realtime/client_secrets` (`expires_after.seconds` 10–7200, default 600; an optional
 `session` is applied first) and connect with the subprotocols
 `realtime, openai-insecure-api-key.<secret>`. The beta `POST /v1/realtime/sessions` works too.
+
+**WebSocket only, no WebRTC.** OpenAI also offers WebRTC (`POST /v1/realtime/calls` with an SDP
+offer). Token Plan's realtime model is WebSocket-only, and bridging WebRTC would need the
+gateway to run a media peer on published UDP ports, so it isn't supported: those routes, and
+the older `POST /v1/realtime`, answer `400` with code `unsupported_transport` and point to the
+WebSocket. A browser app holds a WebSocket with a client secret instead, as the admin
+playground's Voice tab does. In the OpenAI JS SDK that is `OpenAIRealtimeWebSocket`, not
+`OpenAIRealtimeWebRTC`; the Agents SDK needs `transport: "websocket"`.
 
 **Limits.** Per key: `realtime_sessions_per_key` open at once (default 2),
 `realtime_max_session_minutes` per session (30) and `realtime_minutes_per_day` (120) under

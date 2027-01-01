@@ -530,3 +530,43 @@ async fn upstream_failures_reach_the_client_as_an_error_then_a_close() {
         other => panic!("expected a normal close, got {other:?}"),
     }
 }
+
+/// OpenAI's WebRTC flow posts an SDP offer; the gateway speaks WebSocket only, so every WebRTC
+/// entry point gets an OpenAI-style error saying so, with or without a key (a browser would
+/// present an `ek_` secret), and nothing reaches Token Plan.
+#[tokio::test]
+async fn webrtc_calls_get_a_clear_error_pointing_to_the_websocket() {
+    let g = gateway().await;
+    let offer = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+    let calls = [
+        (reqwest::Method::POST, "/v1/realtime/calls", true),
+        (reqwest::Method::POST, "/v1/realtime?model=gpt-realtime", true),
+        (reqwest::Method::POST, "/v1/realtime/calls", false),
+        (reqwest::Method::POST, "/v1/realtime/calls/rtc_123/hangup", true),
+        (reqwest::Method::GET, "/v1/realtime/calls/rtc_123", true),
+    ];
+    for (method, path, with_key) in calls {
+        let mut req = g
+            .client
+            .request(method.clone(), format!("{}{path}", g.url))
+            .header("content-type", "application/sdp")
+            .body(offer);
+        if with_key {
+            req = req.header("authorization", BEARER);
+        }
+        let resp = req.send().await.unwrap();
+        assert_eq!(resp.status(), 400, "{method} {path}");
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["error"]["type"], "invalid_request_error", "{method} {path}");
+        assert_eq!(body["error"]["code"], "unsupported_transport", "{method} {path}");
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(message.contains("WebRTC") && message.contains("WebSocket"), "{message}");
+    }
+    assert!(
+        g.fake.seen().is_empty(),
+        "nothing is forwarded: {:?}",
+        g.fake.seen().len()
+    );
+    // The WebSocket itself is unchanged.
+    assert_eq!(g.get("/v1/realtime").send().await.unwrap().status(), 426);
+}

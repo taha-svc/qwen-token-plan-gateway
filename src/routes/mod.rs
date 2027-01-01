@@ -14,7 +14,7 @@ use axum::extract::{DefaultBodyLimit, Extension, Multipart, Request, State};
 use axum::http::HeaderValue;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use bytes::Bytes;
 use serde_json::{Value, json};
 
@@ -36,8 +36,14 @@ pub fn router(state: AppState) -> Router {
     let playground = v1.with_state(state.clone());
     Router::new()
         .route("/health", get(|| async { axum::Json(json!({ "status": "ok" })) }))
-        // Authenticates itself: browsers present keys as a WebSocket subprotocol.
-        .route("/v1/realtime", get(crate::realtime::connect))
+        // Authenticates itself: browsers present keys as a WebSocket subprotocol. POST is
+        // OpenAI's older WebRTC offer, refused like /v1/realtime/calls.
+        .route(
+            "/v1/realtime",
+            get(crate::realtime::connect).post(crate::realtime::webrtc_unsupported),
+        )
+        .route("/v1/realtime/calls", any(crate::realtime::webrtc_unsupported))
+        .route("/v1/realtime/calls/{*rest}", any(crate::realtime::webrtc_unsupported))
         .merge(crate::admin::router(state.clone(), playground))
         .merge(api)
         .layer(middleware::from_fn(log_request))
